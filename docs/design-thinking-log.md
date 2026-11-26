@@ -35,6 +35,31 @@ Separate the *what happened* (the `error` value) from *what to do about it* (`Er
 
 ---
 
+## Worker-aware, duration-informed retry delays (proposal)
+
+### Your idea
+If a worker may be responsible for a failure, avoid sending the retry back to that same worker. Use the latest attempt duration to inform the next retry wait: longer attempts should wait longer, while attempts within an acceptable range can keep a steady delay. Add jitter using a random range. The retry count should drive the wait too: hold the first two retry delays steady, then increase them exponentially.
+
+### What was good
+- Considered worker-local resource problems instead of assuming every temporary failure comes from the job's external dependency.
+- Used observed attempt duration as a signal for retry pressure, and included jitter to spread retry activity.
+
+### What to sharpen
+- The current pool has several goroutines consuming one shared job channel, but no worker identity or sticky assignment. A retry may be handled by the same goroutine, but avoiding it strictly requires identifying and routing by worker; also distinguish a worker goroutine from a separate process or host with independent resources.
+- Define production values for the positive baseline and cap; the 1s/4s example is only a starting illustration.
+- Attempt duration is a signal, not a failure cause: a long attempt may reflect a timeout or slow dependency, while a short attempt can also be transient. Keep it as telemetry initially, then revisit if observations show it helps.
+- Strict different-worker routing is deferred. The current shared channel lets any worker claim a due job; all goroutines in this pool share process-wide resource limits.
+
+### Agreed starting policy (2026-11-16)
+- First two retry waits use the same positive base; then the target wait doubles after each temporary failure and stops at a cap.
+- Apply bounded jitter without allowing an immediate retry or exceeding the cap.
+- Use attempt count and error category for the first implementation; keep latest attempt duration for reporting, not scheduling.
+- A due retry can go to any available worker. Strict worker avoidance is deferred until workers have distinct identities and failure domains.
+
+The exact numeric baseline/cap remain to be chosen. The 1s base / 4s cap example is not yet a production decision.
+
+---
+
 ## Repository Interface + Dependency Injection
 
 ### Your idea
@@ -113,6 +138,11 @@ Make the main goroutine wait for all worker goroutines to finish using `sync.Wai
 | Claim in free-slot batches, stalled first | Reuse `ClaimJobs`; retry before new work | One push cannot be the whole claimer; current claim sorts by id |
 | Gate sends on cancel | Stop new work between jobs | `ctx` is already that gate; a bool does not wake a parked send |
 | Demo handler lives in `main` | Pool stays free of demo work; `ClaimJobs` stays inside `PoolFunction` | `CreateJob`'s return value is the insert snapshot; run status is a different row from job state |
+| Bounded retry policy | Two initial waits stay steady, then exponential growth with jitter and a cap | Choose production baseline/cap; implement the calculation before database scheduling |
+| Worker avoidance and duration-informed retries | Considers worker faults and observed attempt time | Defer affinity and duration-based timing; current goroutines share a process and duration is only a signal |
+| Persist retry eligibility and wait in the claimer | Survives restart, keeps workers free, then dispatches due work through the usual channel | Verify pool waiting, migration, cancellation, and due-time claims |
+| Lease recovery from durable attempt starts/ends plus heartbeat renewal (accepted 2026-11-18) | Combines an audit trail with a liveness signal; repeated abandoned work can be escalated for human review | Treat missing end as an abandoned attempt after lease expiry, not proof of a program crash; reject stale-owner writes and keep `CRASHED` out of the job state machine |
+| One durable record per job attempt (accepted 2026-11-18) | Keeps start, end, duration, outcome, and failure context associated with the same execution; a missing end is inspectable | Create it atomically with claim and complete it atomically with the job outcome; extra writes and migration are part of the cost |
 
 ---
 
@@ -222,4 +252,86 @@ A small function in `main.go` returns nil, and that function value is the third 
 - The struct `CreateJob` returns is the insert snapshot. Printing it after creation always shows `WAITING`, including when the row is later `COMPLETED`.
 - `FindRunByID` reads the run row. The pool updates job rows through `UpdateState` and does not call `UpdateRunStatus`, so the run can stay `WAITING` after every job is `COMPLETED`.
 
+---
 
+## Durable retry eligibility and claimer wait
+
+### Your idea
+Persist when a failed job becomes available again, filter claims by that time, and when no job is claimable, wait based on the earliest scheduled retry instead of immediately exiting the pool.
+
+### What was good
+- The retry schedule survives a process restart because the eligibility time lives with the job in the database.
+- The claimer can wait without tying up a worker, and a due retry still travels through the regular jobs channel.
+- Separating “nothing is ready yet” from “no retry remains” lets the pool wait correctly and still exit when its work is complete.
+
+### What to sharpen
+- Avoid an arbitrary maximum-wait threshold in the first version. It can make the pool exit while valid retry work remains. Context cancellation is the explicit stop mechanism; a configured idle limit can be added later with clear deferred-job behavior.
+- The current implementation uses 1s / 4s example policy values and adds a short poll when a retry is already due but another claimer may temporarily hold its row. Verify both with tests and Postgres before treating the slice as accepted.
+
+---
+
+## Lease recovery using attempt duration and error patterns (proposal, not accepted)
+
+### Your idea
+Keep the duration of each attempt, comparing later attempts with the first as a baseline. Use increasing duration as a sign of progress and renew the worker's claim; use a much shorter duration, or three or more repeated durations and error messages, as evidence to release the lease. Keep failure context for `STALLED` jobs and stop retry analysis after success.
+
+In the follow-up, propose recording both the start and end of every attempt with its duration, status, and attempt count. A start without an end would mean the attempt did not shut down cleanly. Repeated starts without ends could trigger a permanent outcome and human evaluation. Combine this evidence with a heartbeat that renews the lease, and consider whether a separate `CRASHED` state is needed.
+
+### What was good
+- Noticed that keeping only the latest attempt duration loses history that could help explain repeated failures.
+- Connected job ownership to a worker and considered worker-local faults, instead of treating every failure as an external dependency problem.
+- Wants failure context retained for recoverable `STALLED` outcomes, which helps inspection and future diagnosis.
+- Correctly treats a successful terminal outcome as no longer needing recovery decisions.
+- The start/end boundary is a useful way to distinguish a completed attempt from one whose outcome was never durably recorded. Combining it with lease renewal gives both an audit trail and an in-flight liveness signal.
+
+### What to sharpen
+- Duration is elapsed time, not a progress signal. A running attempt has no final duration until it returns; if the process crashes, it may never save that duration. A shorter completed attempt could be a quick rejection or timeout, not a crash.
+- A durable start marker without an end indicates an incomplete attempt record, but not its cause: the worker may have crashed, paused, lost the database connection, or completed work and failed while saving the outcome. Record the start atomically with the claim so a crash between claiming and logging does not create an untracked `RUNNING` job.
+- A lease heartbeat (a periodic “still here” signal) can detect that the owner has stopped renewing, but it cannot prove whether the process crashed, paused, or lost network access. Treat expiry as suspicion that makes work eligible for recovery, not certainty about the cause.
+- Similar durations and error text can come from a failing dependency or deterministic job input. Repeated incomplete attempts for one job could justify pausing that job for human review; incomplete attempts across many jobs at once more likely indicate a broader system incident. Do not classify a whole program as crashing based only on a per-job duration pattern.
+- A repeated-error threshold may inform a separate retry/escalation policy, but should not control lease renewal or release. An attempt that returns an error has ended; its lease can be relinquished then, with the existing retry delay governing its next claim.
+- Persisting a useful failure reason for `STALLED` jobs is valuable. Keep stable error classification separate from human-readable diagnostic text, and do not make behavior depend on matching raw error strings.
+- A recovered job may be claimed by another worker while the original worker later resumes. The design must prevent that stale attempt from overwriting the newer attempt's result. Also decide whether a claim abandoned before completion consumes the current retry budget, since attempts are counted at claim time today.
+- A new job state named `CRASHED` may conflate an attempt outcome with whether the job can run again. `STALLED` already represents recoverable work; an attempt can be recorded as abandoned while the job returns to a recoverable state. Keep the job state machine small unless a new state changes scheduling behavior in a necessary way.
+- The current implementation is at-least-once: work may finish but its end marker may fail to persist, causing recovery to run it again. External effects therefore need idempotency (safe repetition) or a way to detect that they already happened.
+
+### Accepted starting plan (2026-11-18)
+- Persist a per-attempt start with the claim and persist its end together with outcome, duration, and failure context when the handler returns.
+- Renew the lease periodically while the attempt is active. If the lease expires without a recorded end, treat that attempt as abandoned and make the job recoverable using the existing bounded retry schedule.
+- Count an abandoned claim against the existing attempt/retry budget. After three consecutive abandoned attempts for the same job, stop automatic retries and mark it `FAILED` with a reason for human review. A normally completed attempt resets this consecutive-abandonment sequence.
+- Reject renewals and outcomes from an old owner after another attempt has taken over. Keep `STALLED` as the recoverable job state; do not add a `CRASHED` job state.
+- If the worker learns ownership has been replaced, cancel the handler, discard its result, and signal its slot as free only after the handler returns. Go cannot forcibly stop a handler that ignores context cancellation.
+- Keep attempt durations and error details for diagnosis, not for lease-renewal decisions. Use a stable error category for policy and keep diagnostic text for inspection.
+- Do not infer that the whole program crashed from one job's missing end. System-wide alerting/classification across many jobs is outside this first slice.
+- Start with a 15-second lease and renew every 5 seconds. These are first-version values, not production tuning; revisit them using observed worker pauses and database timing.
+- If renewal reports confirmed ownership loss, cancel immediately. If renewal fails because of a transient database error, retry once quickly within the 15-second lease; if ownership still cannot be confirmed, cancel the handler and discard its result.
+- Use one durable attempt-history record per claim, created in the same transaction as the claim and completed in the same transaction as the job outcome. This avoids encoding attempt history as a positional array on the job.
+- Recovery is a separate atomic operation invoked by the claimer before requesting work. It marks expired unfinished attempts abandoned, saves a clear failure reason, and moves the job to `STALLED` with the existing retry timing; the claimer waits until the next retry or lease expiry.
+- The user explicitly reminded that the abandoned/stalled failure reason must be persisted. The separate recovery operation and remaining plan were accepted on 2026-11-18.
+- Persist the timestamp of the last successful heartbeat so an abandoned attempt reports a reliable last-known-alive time. This narrows the failure window but does not prove the exact crash time or cause.
+- For abandoned attempts, keep actual duration unknown and leave the normal end timestamp empty. Store when recovery detected the expired lease separately; inspection can show elapsed time through the last heartbeat without labeling it as execution duration.
+- Use a 100ms delay for the one quick renewal retry as an initial value. Treat it as tunable before deployment; synchronized workers may otherwise create a burst of retries.
+
+### Design status
+The learner accepted the combined plan and the per-attempt record approach, and agreed that a replaced owner cancels its handler, discards its result, and becomes available only after the handler returns. On a transient renewal error, the worker retries once quickly; if it still cannot confirm ownership, it cancels. These are behavioral/storage-shape decisions, not a finalized column schema or implementation. Initial timing is a 15-second lease renewed every 5 seconds.
+
+
+## Product direction pivot — OCR benchmarking (2026-11-26)
+
+### Learner decision
+NetForge's primary direction is now a distributed OCR benchmarking and document intelligence platform. The durable job engine remains the foundation and should stay domain-agnostic. The first useful benchmark is deliberately bounded to one plain-text image, two independently executed OCR engines, manually verified reference text, saved outputs, deterministic metrics, and a retrievable report. The learner also explicitly asked that the project not stretch beyond what is needed because the work is becoming draining.
+
+### What is strong
+- Builds on the already implemented worker/retry/lease foundation instead of discarding it.
+- Makes benchmark correctness and reproducibility central rather than treating model output as truth.
+- Isolates each model's outcome so partial success can be represented honestly.
+- Explicitly defers model selection until integration requirements are discussed and defers broad claims from one sample.
+- Sets a practical scope constraint: complete only the active small acceptance gate before considering later work.
+
+### What remains open
+The user selected `/home/dhruv/Desktop/OCR_Manual_Test_Pack/inputs/A01_clean_native.png`
+and supplied the exact visible reference text. The image's “Open the case
+register” label has no link target available in the PNG pixels, so only visible
+text belongs in the OCR reference. Engine integration style (local or hosted)
+and failure/evaluation lifecycle details remain to be discussed. Do not turn
+these open questions into code or dependencies yet.

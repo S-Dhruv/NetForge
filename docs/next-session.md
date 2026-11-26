@@ -1,88 +1,44 @@
-# NetForge — Pick up here (session handoff)
+# NetForge — Pick up here
 
-**Purpose:** Single place to resume work in a new chat. Read this first, then [`progress.md`](progress.md) and [`teaching-notes.md`](teaching-notes.md).
+**Last updated:** 2026-11-26. M3 accepted; product direction reset to OCR benchmarking. Read `agent-memory.md` first, then this handoff and the active milestone docs.
 
-**Last updated:** 2026-11-16 (retry exhaustion implemented; next is CLI job inspection)
+## Current direction
 
----
+NetForge is pivoting to a distributed OCR benchmarking and document intelligence platform. Its existing durable Go job engine stays as the domain-agnostic foundation. There are currently no OCR model adapters, preparation/evaluation pipeline, or benchmark report packages in the repository.
 
-## For the learner (Dhruv)
+The user explicitly wants to keep the work from becoming draining or stretching beyond need. Keep each slice small, stop at the active acceptance gate, and do not pull later roadmap items into M4.
 
-**Milestone:** M2 — single-process worker pool (not done yet).
+## Current milestone: M4, design only
 
-**Already in the repo (you can rely on this):**
+The first benchmark is one plain-text image with manually verified reference text, two OCR engines run as independent jobs, persisted raw outputs, deterministic CER/WER and latency, and a retrievable comparison report. One model failure must not erase the other result; inference failure and evaluation failure must be distinguishable. One image is a workflow check, not a broad claim about model quality.
 
-- M1 complete: job state machine, memory + Postgres repositories, migrations, Docker Postgres.
-- **`ClaimJobs`:** implemented on memory + Postgres; test `internal/job/claim_jobs_test.go`.
-- **`internal/worker/`:** slices 2–4 are in. `RunWorkers` consumes a job channel. `PoolFunction` is the only caller of `ClaimJobs`. The pool stops claiming when its `context` is cancelled (`TestPoolFunction_CancelBeforeClaim`, `TestPoolFunction_CancelBetweenJobs`).
-- **`main.go`:** builds a context with `signal.NotifyContext` for `SIGINT` and `SIGTERM`, creates `WAITING` jobs, and calls `worker.PoolFunction` with a 3s deadline. The handler waits 5s or returns `ErrNetworkTimeout` if the job context ends first. It does **not** call `ClaimJobs`. That 5s/3s pair currently retries `STALLED` jobs until Ctrl+C.
+No implementation, package, dependency, or engine choice has been made for OCR. Before selecting engines, discuss integration requirements (for example local versus hosted execution, hardware, cost, credentials, and reproducibility). Do not choose models or browse for them until that discussion is requested.
 
-**Who calls what:**
+## Sample selected
 
-- Workers never call `ClaimJobs`.
-- Tests of the pool do not call `ClaimJobs`. They create `WAITING` jobs and call `PoolFunction`.
-- **`main` also does not call `ClaimJobs`.** It calls `PoolFunction`. `PoolFunction` claims.
-- `SIGINT` / `SIGTERM` do not claim anything. They cancel the context you pass into `PoolFunction`. A cancelled context means "stop taking new work."
+The user selected `/home/dhruv/Desktop/OCR_Manual_Test_Pack/inputs/A01_clean_native.png`
+and supplied exact visible reference text in chat. The image is a clear,
+single-page printed Field Operations Report with exact-match cases including
+`WO-0047-A`, `$18,750.40`, `-0.075%`, and a visible URL. The image was visually
+inspected. It is a PNG, so the hyperlink target behind “Open the case register”
+is not available in the pixels and should not be treated as OCR reference text.
 
-**Agreed runtime shape (your design):**
+## Next small task
 
-- **Central claimer** inside `PoolFunction` is the **only** caller of `ClaimJobs`.
-- **`n`** = number of free worker slots, not always max pool size.
-- Claimed jobs go on a **`jobs` channel**; worker goroutines read from it and execute.
-- When a worker finishes, it signals the claimer on `free` so it can claim more.
-- On finish: **`UpdateState`** on the repo (not `TransitionTo` from the worker, not `UpdateRunStatus` — that’s for runs).
-- Terminal states: success → `COMPLETED`; handler error + temporary classifier → `STALLED`; else → `FAILED`.
-- Jobs must be **`RUNNING`** before those transitions (from `ClaimJobs` or explicit transition in tests).
-- Empty queue: if `ClaimJobs` returns nothing and every worker is idle, close the job channel and return. If some workers are still busy, wait on `free` or `ctx.Done()`.
+Discuss integration requirements (local or hosted execution, available hardware,
+cost, credentials, and reproducibility) before choosing engines. No schema or
+code is needed yet.
 
-**Current slice — CLI job inspection:**
+## Existing foundation
 
-**Goal:** Add a small CLI path to inspect a job's persisted state and retry progress. Keep M2 shutdown evidence open until a live signal run confirms accepted work is left in a recoverable state.
+- M0–M1: Go job domain, memory/PostgreSQL repositories, migrations, and persistence.
+- M2: bounded worker pool, atomic claims, cancellation/deadlines, attempt tracking, graceful shutdown, and CLI inspection.
+- M3: persisted retry scheduling, attempt history, leases/renewal, expiry recovery, and stale-owner protection.
+- M3 acceptance met 2026-11-24 based on full Go/race suites and PostgreSQL integration against disposable `netforge_m3_test`. Crash-window tests forced lease expiry/recovery; they did not kill/restart an OS process.
+- Relevant source packages: `internal/job`, `internal/worker`, `internal/storage/postgres`.
 
-**Current implementation:** Job attempts are counted at claim time. The worker records latest attempt duration and chooses `FAILED` for a temporary error once `AttemptCount > RetryLimit`; success is `COMPLETED`, permanent errors fail immediately. `RetryLimit=5` means six total executions.
+## Teaching and evidence contract
 
-**Do not:** add backoff, jitter, or leases. Those are M3.
+Learner owns implementation. Do not write Go implementation files unless explicitly asked. Start by explaining the goal, constraints, concept, and one small task; no prescribed schema or milestone-sized code. Explain unfamiliar technical terms in brackets in learner-facing replies. Keep concurrency, scheduling, transactions, retries, and cancellation learner-owned unless full code is explicitly requested. Never report unrun tests as passed.
 
-### After this slice (still M2, later)
-
-- CLI inspect commands.
-
-### After M2 gate (later)
-
-- M3: leases, backoff, abandoned-job recovery. A crash today can leave a job `RUNNING` with no lease. That gap is known and out of scope for the attempt-count step.
-
-**Verify anytime:**
-
-```bash
-go test -count=1 -v ./internal/job
-go test -count=1 -timeout 20s -v ./internal/worker
-go test -race -count=1 -timeout 30s ./internal/worker
-```
-
----
-
-## For any AI tutor in a new session
-
-**Read before suggesting code:** [`teaching-notes.md`](teaching-notes.md) (Stage 0 / Stage 1, jargon rule), [`SPECIFICATION.md`](SPECIFICATION.md) §13.
-
-**Non-negotiable:**
-
-- **Learner implements.** Do not create or overwrite `.go` files unless the user explicitly asks (e.g. “apply this patch” / “fix this compile error in my file”).
-- **Stage 0 default:** goals, acceptance criteria, concepts, one small next step — **no** full implementations, **no** spoon-fed struct field lists.
-- **Stage 1:** review learner’s code; hints in steps; full solution only on **explicit** request.
-- **Jargon:** every reply to the learner uses the technical term, then the meaning in brackets in the same sentence.
-- Do **not** claim tests passed unless you ran them in that session.
-- Do **not** tell the learner to call `ClaimJobs` from `main`. The signal cancels the context passed to `PoolFunction`.
-- Log learner design wins in [`design-thinking-log.md`](design-thinking-log.md); append evidence to [`progress.md`](progress.md) after real work.
-
-**First reply in a new chat should report:** what exists in repo, current slice (attempt count and duration), acceptance for next step, one concept to understand, commands to prove done — not a code dump.
-
-**Stale doc:** if [`llm-tutor-brief.md`](llm-tutor-brief.md) lags, this file + `progress.md` override for “what’s next.”
-
----
-
-## References
-
-- M2 design notes: `progress.md` § 2026-10-26 — M2 Design, and 2026-11-12 slices
-- Architecture: `architecture.md`, `milestones.md` (M2 checklist)
-- Tutor entry: `llm-tutor-brief.md`
+After meaningful progress, update `agent-memory.md`, `progress.md`, and this handoff. Update milestones only when acceptance evidence changes. Keep secrets out of project memory.

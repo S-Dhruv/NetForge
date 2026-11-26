@@ -6,17 +6,20 @@ import (
 )
 
 type Job struct {
-	ID                    int64
-	RunID                 int64
-	Type                  string
-	Payload               string
-	CurrentState          State
-	FailureReason         string
-	RetryLimit            int64
-	AttemptCount          int64
-	LatestAttemptDuration time.Duration
-	CreatedAt             time.Time
-	UpdatedAt             time.Time
+	ID                           int64
+	RunID                        int64
+	Type                         string
+	Payload                      string
+	CurrentState                 State
+	FailureReason                string
+	RetryLimit                   int64
+	AttemptCount                 int64
+	CurrentAttemptID             int64
+	ConsecutiveAbandonedAttempts int64
+	LatestAttemptDuration        time.Duration
+	RetryAt                      *time.Time
+	CreatedAt                    time.Time
+	UpdatedAt                    time.Time
 }
 
 // returning a job pointer so that it is modifiable and unique for each call

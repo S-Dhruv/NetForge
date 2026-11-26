@@ -1,55 +1,43 @@
 # NetForge — Architecture Direction
 
-Source of truth: `docs/SPECIFICATION.md` (Sections 5 & 6).
+Source of truth: `docs/SPECIFICATION.md` (Sections 5–7). This describes the intended OCR benchmark workload; only the durable job engine is implemented today.
 
----
+## 1. Product and boundary
 
-## 1. System Mission
-NetForge is a personal research companion delivering scheduled daily technical briefings and on-demand evidence-backed investigations. Its engineering foundation is a durable, observable, and fault-tolerant job execution engine.
+NetForge is a distributed OCR benchmarking and document intelligence platform. The existing Go job engine remains the domain-agnostic execution foundation. OCR-specific work belongs in a separate application/domain layer: prepare document, invoke OCR engines, normalize outputs, evaluate against verified references, aggregate results, and persist a report.
 
 ```mermaid
-flowchart TD
-    User["CLI / User Request"] --> App["Application Orchestrator"]
-    App --> Storage[("PostgreSQL Store")]
-    
-    subgraph Engine["Durable Job Engine"]
-        Storage --> Queue["Atomic Job Claiming (Leases)"]
-        Queue --> Workers["Bounded Worker Pool"]
-    end
-
-    subgraph Pipeline["Research Pipeline"]
-        Workers --> Fetch["Safe HTTP Retrieval"]
-        Fetch --> Normalize["Normalization & Deduplication"]
-        Normalize --> Analyze["Evidence Extraction & Verification"]
-        Analyze --> Synthesize["Report Synthesis & Citations"]
-    end
-
-    Synthesize --> Storage
+flowchart LR
+    User[CLI / benchmark request] --> App[Benchmark use case]
+    App --> Store[(PostgreSQL: jobs and benchmark records)]
+    App --> Jobs[Existing durable job engine]
+    Jobs --> W1[Inference job: OCR engine A]
+    Jobs --> W2[Inference job: OCR engine B]
+    W1 --> Raw[Persist raw OCR outputs]
+    W2 --> Raw
+    Raw --> Eval[Deterministic evaluation against verified reference]
+    Eval --> Report[Persisted comparison report]
+    Report --> User
 ```
 
----
+For M4, use one plain-text image and two independently executed engines. Keep the two model jobs independent so one inference failure does not erase the other's result. Evaluation and report generation must distinguish inference failure from evaluation failure. The exact engine choices and orchestration semantics remain open until integration requirements are discussed.
 
-## 2. Core Entities
+## 2. Existing foundation
 
-### Job
-The bounded unit of work.
-- Stable unique identifier (`ID`).
-- Associated request (`RunID`).
-- Handler selector (`Type`).
-- Input arguments (`Payload`).
-- Lifecycle status (`State`).
-- Metadata: `AttemptCount`, `LeaseExpiresAt`, `StartedAt`, `FinishedAt`, `LastError`, `ResultRef`.
+Implemented Go packages include `internal/job`, `internal/worker`, and `internal/storage/postgres`. They provide job/run state, memory and PostgreSQL repositories, claims, bounded workers, retry scheduling, leases, attempt history, and expired-attempt recovery. M3 acceptance was recorded on 2026-11-24; process kill/restart itself was not tested.
 
-### Run
-A research request or scheduled briefing grouping related jobs (subtasks, fan-out/fan-in).
+No OCR model adapters, document preparation, evaluation, report storage, or OCR workflow packages exist yet. The diagram is a target boundary, not a claim about current code or a request to create every module now.
 
----
+## 3. Core invariants
 
-## 3. Core Invariants
-1. **Durability First:** Persist a job before acknowledging acceptance.
-2. **Mutual Exclusion:** Only one valid lease holder owns a job at a time.
-3. **Lease Protection:** A worker must not overwrite state after its lease expires.
-4. **Bounded Retries:** Exponential backoff with jitter based on error classification (retryable vs permanent).
-5. **No Exactly-Once Illusion:** At-least-once execution with idempotency and deduplicated commits.
-6. **Crash Recovery:** A process restart must not erase accepted work or leave abandoned jobs permanently locked.
+1. Persist accepted work before acknowledging it.
+2. Preserve at-least-once execution semantics; make repeated inference/report writes safe where practical.
+3. Only the current valid lease owner can commit a job outcome.
+4. Keep the core job engine independent of OCR domain concepts.
+5. Preserve each engine's raw output and record deterministic evaluation inputs/results.
+6. Do not infer broad model superiority from one image; report the sample scope plainly.
+7. A failed engine must not silently discard another completed engine's output.
 
+## 4. Design constraints
+
+Start with a modular monolith and PostgreSQL. Keep Go responsible for orchestration and persistence. OCR inference may eventually be a binary, local service, or external API; choose only after discussing requirements. Do not add microservices, Kubernetes, advanced GPU scheduling, large dataset support, LLM scoring, or a sophisticated frontend to M4.

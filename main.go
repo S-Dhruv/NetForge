@@ -1,143 +1,188 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"database/sql"
-	"log"
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
+	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"netforge/internal/job"
 	"netforge/internal/storage/postgres"
 	"netforge/internal/worker"
-	"time"
 )
 
-func NewPostgresRepo() (*postgres.Repository, error) {
-	dsn := os.Getenv("DATABASE_URL") // e.g. postgres://netforge:netforge_secret@localhost:5453/netforge?sslmode=disable
+func NewPostgresRepo() (*postgres.Repository, *sql.DB, error) {
+	dsn := os.Getenv("DATABASE_URL")
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
-		return nil, err
+		return nil, nil, fmt.Errorf("open database: %w", err)
 	}
-	// optional: ping to verify connection
-	if err = db.Ping(); err != nil {
-		return nil, err
+	if err := db.Ping(); err != nil {
+		_ = db.Close()
+		return nil, nil, fmt.Errorf("connect to database: %w", err)
 	}
-	return postgres.New(db), nil
+	return postgres.New(db), db, nil
 }
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	repo, err := NewPostgresRepo()
+
+	reader := bufio.NewReader(os.Stdin)
+	for {
+		fmt.Println("\nNetForge")
+		fmt.Println("1. Find job details")
+		fmt.Println("2. Run demo tests")
+		fmt.Println("0. Exit")
+		fmt.Print("Choose an option: ")
+
+		choice, err := readLine(reader)
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return
+			}
+			fmt.Printf("Could not read menu choice: %v\n", err)
+			return
+		}
+
+		var operation func(context.Context) error
+		switch choice {
+		case "1":
+			operation = func(ctx context.Context) error {
+				repo, db, err := NewPostgresRepo()
+				if err != nil {
+					return err
+				}
+				defer db.Close()
+				return findJobDetails(ctx, reader, repo)
+			}
+		case "2":
+			operation = func(ctx context.Context) error {
+				repo, db, err := NewPostgresRepo()
+				if err != nil {
+					return err
+				}
+				defer db.Close()
+				return runDemo(ctx, repo)
+			}
+		case "0":
+			fmt.Println("Goodbye.")
+			return
+		default:
+			fmt.Println("Please choose 1, 2, or 0.")
+			continue
+		}
+
+		if err := operation(ctx); err != nil {
+			fmt.Printf("Operation failed: %v\n", err)
+		}
+		if ctx.Err() != nil {
+			fmt.Println("Shutdown signal received.")
+			return
+		}
+	}
+}
+
+func readLine(reader *bufio.Reader) (string, error) {
+	line, err := reader.ReadString('\n')
+	if err != nil && len(line) == 0 {
+		return "", err
+	}
+	return strings.TrimSpace(line), nil
+}
+
+func findJobDetails(ctx context.Context, reader *bufio.Reader, repo *postgres.Repository) error {
+	fmt.Print("Enter job ID: ")
+	input, err := readLine(reader)
 	if err != nil {
-		log.Fatalf("failed to create repo: %v", err)
+		return fmt.Errorf("could not read job ID: %w", err)
+	}
+	jobID, err := strconv.ParseInt(input, 10, 64)
+	if err != nil || jobID <= 0 {
+		return errors.New("job ID must be a positive whole number")
 	}
 
-	// 1. Create a RunTask
-	// run, err := repo.CreateRun(ctx, "SELECT * FROM example")
-	// if err != nil {
-	// 	log.Fatalf("create run failed: %v", err)
-	// }
-	// log.Printf("Created run: %+v", run)
-
-	// // 2. Create a Job belonging to the run
-	// job1, err := repo.CreateJob(ctx, run.ID, "example-job", "payload-data")
-	// if err != nil {
-	// 	log.Fatalf("create job failed: %v", err)
-	// }
-	// log.Printf("Created job: %+v", job1)
-
-	// // 3. Transition job state to Running
-	// if err := repo.UpdateState(ctx, job1.ID, job.Running); err != nil {
-	// 	log.Fatalf("update job state failed: %v", err)
-	// }
-	// // fetch updated job to verify
-	// updatedJob, err := repo.FindByID(ctx, job1.ID)
-	// if err != nil {
-	// 	log.Fatalf("find job failed: %v", err)
-	// }
-	// log.Printf("Job after state change: %+v", updatedJob)
-
-	// // 4. List all jobs for the run
-	// jobs, err := repo.FindByRunID(ctx, run.ID)
-	// if err != nil {
-	// 	log.Fatalf("list jobs failed: %v", err)
-	// }
-	// log.Printf("All jobs for run %d: %d found", run.ID, len(jobs))
-
-	// // 5. Update run status to Running
-	// if err := repo.UpdateRunStatus(ctx, run.ID, job.Running); err != nil {
-	// 	log.Fatalf("update run status failed: %v", err)
-	// }
-	// updatedRun, err := repo.FindRunByID(ctx, run.ID)
-	// if err != nil {
-	// 	log.Fatalf("find run failed: %v", err)
-	// }
-	// log.Printf("Run after status change: %+v", updatedRun)
-
-	run1, err := repo.CreateRun(ctx, "SELECT * from example")
+	current, err := repo.FindByID(ctx, jobID)
 	if err != nil {
-		log.Fatalf("create run failed: %v", err)
+		return fmt.Errorf("could not find job %d: %w", jobID, err)
 	}
-	log.Printf("Created run %+v", run1)
-
-	run2, err := repo.CreateRun(ctx, "SELECT * from example")
+	attempts, err := repo.FindAttemptsByJobID(ctx, jobID)
 	if err != nil {
-		log.Fatalf("create run failed: %v", err)
+		return fmt.Errorf("could not read attempt history for job %d: %w", jobID, err)
 	}
-	log.Printf("Created run %+v", run2)
-
-	run3, err := repo.CreateRun(ctx, "SELECT * from example")
-	if err != nil {
-		log.Fatalf("create run failed: %v", err)
+	hasCompletedAttempt := false
+	for _, attempt := range attempts {
+		if attempt.EndedAt != nil {
+			hasCompletedAttempt = true
+			break
+		}
 	}
-	log.Printf("Created run %+v", run3)
 
-	job2, err := repo.CreateJob(ctx, run1.ID, "test-job-context", "payload-jargon", 5)
-	if err != nil {
-		log.Fatalf("create job failed: %v", err)
+	fmt.Printf("\nJob %d\n", current.ID)
+	fmt.Printf("Run: %d\n", current.RunID)
+	fmt.Printf("Type: %s\n", current.Type)
+	fmt.Printf("State: %s\n", current.CurrentState)
+	fmt.Printf("Attempts: %d of at most %d\n", current.AttemptCount, current.RetryLimit+1)
+	if hasCompletedAttempt {
+		fmt.Printf("Last completed attempt duration: %s\n", current.LatestAttemptDuration)
 	}
-	log.Printf("Job created : %+v", job2)
-
-	job3, err := repo.CreateJob(ctx, run2.ID, "test-job-context", "payload-jargon", 5)
-	if err != nil {
-		log.Fatalf("create job failed: %v", err)
+	if current.FailureReason != "None" {
+		fmt.Printf("Failure reason: %s\n", current.FailureReason)
 	}
-	log.Printf("Job created : %+v", job3)
-
-	job4, err := repo.CreateJob(ctx, run3.ID, "test-job-context", "payload-jargon", 5)
-	if err != nil {
-		log.Fatalf("create job failed: %v", err)
+	if current.RetryAt != nil {
+		fmt.Printf("Next retry eligible: %s\n", current.RetryAt.Format(time.RFC3339))
 	}
-	log.Printf("Job created : %+v", job4)
-
-	err = worker.PoolFunction(ctx, 3, handler, repo, 3*time.Second)
-	if err != nil {
-		log.Fatalf("Pool function failed : %v", err)
+	for _, attempt := range attempts {
+		fmt.Printf("\nAttempt %d: %s\n", attempt.AttemptNumber, attempt.Outcome)
+		fmt.Printf("  Started: %s\n", attempt.StartedAt.Format(time.RFC3339))
+		fmt.Printf("  Last confirmed alive: %s\n", attempt.LastHeartbeatAt.Format(time.RFC3339))
+		fmt.Printf("  Lease expires: %s\n", attempt.LeaseExpiresAt.Format(time.RFC3339))
+		if attempt.EndedAt != nil {
+			fmt.Printf("  Ended: %s\n", attempt.EndedAt.Format(time.RFC3339))
+		}
+		if attempt.RecoveredAt != nil {
+			fmt.Printf("  Abandonment detected: %s\n", attempt.RecoveredAt.Format(time.RFC3339))
+			fmt.Printf("  Elapsed by last heartbeat: %s\n", attempt.LastHeartbeatAt.Sub(attempt.StartedAt))
+		}
+		if attempt.DurationKnown {
+			fmt.Printf("  Duration: %s\n", attempt.Duration)
+		}
+		if attempt.FailureReason != "None" {
+			fmt.Printf("  Failure reason: %s\n", attempt.FailureReason)
+		}
 	}
-	log.Printf("Pool function executed")
+	fmt.Printf("Created: %s\n", current.CreatedAt.Format(time.RFC3339))
+	fmt.Printf("Updated: %s\n", current.UpdatedAt.Format(time.RFC3339))
+	return nil
+}
 
-	updatedRun1, err := repo.FindRunByID(ctx, run1.ID)
-	if err != nil {
-		log.Fatalf("find run failed: %v", err)
+func runDemo(ctx context.Context, repo *postgres.Repository) error {
+	for range 3 {
+		run, err := repo.CreateRun(ctx, "SELECT * from example")
+		if err != nil {
+			return fmt.Errorf("create demo run: %w", err)
+		}
+		created, err := repo.CreateJob(ctx, run.ID, "test-job-context", "payload-jargon", 5)
+		if err != nil {
+			return fmt.Errorf("create demo job: %w", err)
+		}
+		fmt.Printf("Created job %d for run %d\n", created.ID, run.ID)
 	}
-	log.Printf("Run after status change: %+v", updatedRun1)
 
-	updatedRun2, err := repo.FindRunByID(ctx, run2.ID)
-	if err != nil {
-		log.Fatalf("find run failed: %v", err)
+	if err := worker.PoolFunction(ctx, 3, handler, repo, 3*time.Second); err != nil {
+		return fmt.Errorf("run worker pool: %w", err)
 	}
-	log.Printf("Run after status change: %+v", updatedRun2)
-
-	updatedRun3, err := repo.FindRunByID(ctx, run3.ID)
-	if err != nil {
-		log.Fatalf("find run failed: %v", err)
-	}
-	log.Printf("Run after status change: %+v", updatedRun3)
-
+	fmt.Println("Demo worker pool finished.")
+	return nil
 }
 
 func handler(ctx context.Context, j *job.Job) error {

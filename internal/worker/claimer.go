@@ -11,6 +11,8 @@ import (
 type ClaimStore interface {
 	Store
 	ClaimJobs(ctx context.Context, numJobs int) ([]*job.Job, error)
+	NextRetryAt(ctx context.Context) (*time.Time, error)
+	RecoverExpiredAttempts(ctx context.Context) (int, error)
 }
 
 // ClaimStore is the repository surface the pool needs. RunWorkers still sees only Store.
@@ -34,6 +36,10 @@ func PoolFunction(ctx context.Context, n int, handler Handler, repo ClaimStore, 
 			close(jobs)
 			return errors.Join(err, <-errCh)
 		}
+		if _, err := repo.RecoverExpiredAttempts(ctx); err != nil {
+			close(jobs)
+			return errors.Join(err, <-errCh)
+		}
 		if slots == 0 {
 			select {
 			case <-ctx.Done():
@@ -53,8 +59,30 @@ func PoolFunction(ctx context.Context, n int, handler Handler, repo ClaimStore, 
 		}
 		if len(claimed) == 0 {
 			if inFlight == 0 {
-				close(jobs)
-				return <-errCh
+				nextRetryAt, err := repo.NextRetryAt(ctx)
+				if err != nil {
+					close(jobs)
+					return errors.Join(err, <-errCh)
+				}
+				if nextRetryAt == nil {
+					close(jobs)
+					return <-errCh
+				}
+
+				wait := time.Until(*nextRetryAt)
+				if wait <= 0 {
+					// A due job may briefly be locked by another claimer.
+					wait = 100 * time.Millisecond
+				}
+				timer := time.NewTimer(wait)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					close(jobs)
+					return errors.Join(ctx.Err(), <-errCh)
+				case <-timer.C:
+				}
+				continue
 			}
 			slots = 0
 			continue

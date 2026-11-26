@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestMemoryRepository_CreateJob(t *testing.T) {
@@ -87,6 +88,7 @@ func TestMemoryRepository_FindByRunID(t *testing.T) {
 }
 
 func TestMemoryRepository_UpdateState(t *testing.T) {
+	t.Log("step 1: create a job and check valid and invalid state transitions")
 	ctx := context.Background()
 	repo := NewMemoryRepository()
 
@@ -116,6 +118,51 @@ func TestMemoryRepository_UpdateState(t *testing.T) {
 	// 3. Updating non-existent job ID
 	if err := repo.UpdateState(ctx, 9999999, Running); err == nil {
 		t.Errorf("expected error updating non-existent job ID, got nil")
+	}
+}
+
+func TestMemoryRepository_UpdateStateClearsRetryAt(t *testing.T) {
+	t.Log("step 1: create and claim a job so it has an active attempt")
+	ctx := context.Background()
+	repo := NewMemoryRepository()
+	created, err := repo.CreateJob(ctx, 1, "fetch", "retry-at-clear", 2)
+	if err != nil {
+		t.Fatalf("create job: %v", err)
+	}
+	claimed, err := repo.ClaimJobs(ctx, 1)
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("claim = %d jobs, error %v; want 1", len(claimed), err)
+	}
+
+	t.Log("step 2: finish the attempt as STALLED with a future RetryAt")
+	retryAt := time.Now().UTC().Add(time.Minute)
+	if err := repo.UpdateAttemptOutcome(ctx, AttemptResult{
+		JobID: created.ID, AttemptID: claimed[0].CurrentAttemptID, AttemptNumber: claimed[0].AttemptCount,
+		State: Stalled, RetryAt: &retryAt, ErrorCategory: ErrorTemporary, FailureReason: "temporary failure",
+	}); err != nil {
+		t.Fatalf("save stalled outcome: %v", err)
+	}
+	before, err := repo.FindByID(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("read scheduled job: %v", err)
+	}
+	t.Logf("step 3: before UpdateState state=%s RetryAt=%v; expected STALLED and non-nil", before.CurrentState, before.RetryAt)
+	if before.CurrentState != Stalled || before.RetryAt == nil {
+		t.Fatalf("setup mismatch: state=%s RetryAt=%v", before.CurrentState, before.RetryAt)
+	}
+
+	t.Log("step 4: call UpdateState(STALLED -> RUNNING)")
+	if err := repo.UpdateState(ctx, created.ID, Running); err != nil {
+		t.Fatalf("update state: %v", err)
+	}
+	after, err := repo.FindByID(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("read updated job: %v", err)
+	}
+	matched := after.CurrentState == Running && after.RetryAt == nil
+	t.Logf("step 5: after UpdateState state=%s RetryAt=%v; expected RUNNING and nil; matches=%t", after.CurrentState, after.RetryAt, matched)
+	if !matched {
+		t.Errorf("outcome mismatch: state=%s RetryAt=%v, want RUNNING and nil", after.CurrentState, after.RetryAt)
 	}
 }
 

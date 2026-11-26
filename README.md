@@ -1,49 +1,39 @@
 # NetForge
 
-A personal research companion powered by a durable, observable, and fault-tolerant job execution engine, built in Go.
+NetForge is a distributed OCR benchmarking and document intelligence project. Its existing Go job engine provides durable, bounded execution; the product direction is to use that foundation to compare OCR outputs against verified references.
 
----
+## Current scope
 
-## Capabilities & Roadmap
-- **M0: Repository & Contract** — Go module, testing harness, project charter. *(Complete)*
-- **M1: Domain Model & Durable Jobs** — State machine, Job/Run entities, PostgreSQL persistence. *(Complete)*
-- **M2: Single-Process Worker Pool** — Bounded concurrency, atomic job claiming, graceful shutdown. *(In progress — retry limits and attempt duration implemented; CLI inspect and shutdown evidence remain)*
-- **M3: Retry & Crash Recovery** — Leases, exponential backoff, abandoned job recovery.
-- **M4: First Useful Research Workflow** — Safe retrieval, normalization, and reporting.
-- **M5: Evidence-Backed Analysis** — Structured claims and citation verification.
-- **M6: On-Demand Research Orchestration** — Subtask planning and dependency graphs.
-- **M7: Daily Technical Briefing** — Scheduled digests with novelty ranking.
-- **M8: Personal Research Memory** — Topic history, preferences, and feedback.
-- **M9: Hardening & Polish** — Metrics, load tests, and benchmarks.
+M0–M3 established the job engine: durable jobs, bounded workers, retry scheduling, leases, and expired-attempt recovery. M3 acceptance was met on 2026-11-24. PostgreSQL integration and full/race test results are recorded in [`docs/progress.md`](docs/progress.md); simulated lease expiry was tested, while physical process kill/restart remains follow-up hardening.
 
----
+M4 is in design. The first useful benchmark is deliberately small: one plain-text image, two OCR engines, exact reference text, saved raw outputs, deterministic CER/WER and latency, and a retrievable comparison report. No OCR adapter or evaluation pipeline exists yet, and no engines have been selected.
 
-## Quick Start & Verification
+## Roadmap
 
-### Prerequisites
-- Go 1.27+ installed.
+- **M4 — Minimal OCR Benchmark:** one image, two independent inference jobs, verified text, metrics, persisted report.
+- **M5 — Workflow reliability:** only orchestration behavior needed by the first benchmark.
+- **M6 — Documents and datasets:** PDFs, batches, and additional evaluation types.
+- **M7 — Heterogeneous execution:** local and external model execution where justified.
+- **M8 — Analytics and reproducibility:** historical comparisons and recorded run context.
+- **M9 — Optional routing and hardening:** consider routing only after trustworthy benchmark evidence.
 
-### Run Tests
-```bash
-go test -v ./...
-# Or without cache:
-go test -count=1 -v ./...
+The current focus is M4. Later milestones are not part of the immediate task.
+
+## Quick start and verification
+
+Requirements and commands:
+
+```sh
+go test -count=1 './...'
+go build './...'
 ```
 
-### Build
-```bash
-go build ./...
-```
+PostgreSQL integration tests require a disposable database and `DATABASE_URL`; see the test files and [`docs/progress.md`](docs/progress.md). Do not point integration tests at valuable data.
 
----
+## Project documents
 
-## Project Documentation
-All project memory and architectural specifications are maintained in [`docs/`](docs/):
-- [`docs/SPECIFICATION.md`](docs/SPECIFICATION.md): Full Project Charter & Engineering Specification (v1.0).
-- [`docs/milestones.md`](docs/milestones.md): Active milestones and acceptance gates.
-- [`docs/progress.md`](docs/progress.md): Chronological, evidence-backed progress log.
-- [`docs/next-session.md`](docs/next-session.md): **Start here** — next tasks, M2 slices, tutor rules for new chats.
-- [`docs/teaching-notes.md`](docs/teaching-notes.md): Pedagogical notes and rules of engagement.
-- [`docs/architecture.md`](docs/architecture.md): High-level system architecture and invariants.
-- [`docs/decisions/`](docs/decisions/): Architecture Decision Records (ADRs).
-
+- [`docs/SPECIFICATION.md`](docs/SPECIFICATION.md): product contract, architecture, engineering and teaching rules.
+- [`docs/milestones.md`](docs/milestones.md): current scope and acceptance gates.
+- [`docs/architecture.md`](docs/architecture.md): target OCR boundary and existing engine.
+- [`docs/progress.md`](docs/progress.md): chronological evidence and decisions.
+- [`docs/next-session.md`](docs/next-session.md): current handoff and one small next step.

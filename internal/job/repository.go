@@ -1,6 +1,9 @@
 package job
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 type Repository interface {
 	FindByID(ctx context.Context, id int64) (*Job, error)
@@ -13,4 +16,8 @@ type Repository interface {
 	UpdateRunStatus(ctx context.Context, id int64, next State) error
 
 	ClaimJobs(ctx context.Context, numJobs int) ([]*Job, error)
+	FindAttemptsByJobID(ctx context.Context, jobID int64) ([]*Attempt, error)
+	RenewLease(ctx context.Context, jobID, attemptID, attemptNumber int64, lease time.Duration) (bool, error)
+	RecoverExpiredAttempts(ctx context.Context) (int, error)
+	NextRetryAt(ctx context.Context) (*time.Time, error)
 }

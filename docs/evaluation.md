@@ -1,19 +1,13 @@
-# NetForge — Research Evaluation & Benchmarks
+# NetForge — OCR Evaluation Direction
 
-Source of truth: `docs/SPECIFICATION.md` (Sections 9 & 15).
+Source of truth: `docs/SPECIFICATION.md` and M4 in `docs/milestones.md`.
 
----
+## M4 evaluation boundary
 
-## Benchmark Strategy
-A small, fixed evaluation set to evaluate research quality, citation integrity, and failure handling over time.
+The first benchmark uses one plain-text image with manually verified reference text and two OCR engines. It reports raw outputs, character error rate (CER), word error rate (WER), and inference latency for each engine. Keep evaluation deterministic and reproducible from the stored output and reference.
 
-### Evaluation Criteria
-1. **Relevance:** Does the briefing/report directly address the question/topic?
-2. **Novelty:** Measures duplicate rate across repeated scheduled runs.
-3. **Citation Support:** Verified alignment between claims and cited source passages.
-4. **Calibration:** Accurate labeling of supported, conflicting, and uncertain claims.
-5. **Cost & Latency:** Tracking token consumption, request latency, and failure rates.
+Treat this as a workflow check and a comparison on that input, not evidence that one engine is broadly superior. Preserve each engine result independently. Report inference failure separately from evaluation failure.
 
-### Benchmark Scenarios (Initial Set)
-*(To be populated as research adapters are introduced in Milestone 4)*
+## Deferred
 
+No universal aggregate score is defined. LLM-based judging, consensus references, tables/structured extraction, broad datasets, category leaderboards, cost comparisons, and generalized rankings remain deferred until their evaluation data and requirements are agreed. Do not infer a model choice from this document.
