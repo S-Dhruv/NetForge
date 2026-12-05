@@ -1,0 +1,146 @@
+{
+  "A01": {
+    "format": "born-digital PDF + image",
+    "exact_values": [
+      "OPS-2604",
+      "audit+april@example.org",
+      "2026-05-14 at 09:30 UTC",
+      "WO-0047-A",
+      "$18,750.40",
+      "-0.075%",
+      "https://docs.example.org/ops/OPS-2604"
+    ],
+    "embedded_link": {
+      "display": "Open the case register",
+      "target": "https://records.example.org/case/OPS-2604"
+    },
+    "metadata": {
+      "Title": "A01 - Field Operations Report",
+      "Author": "OCR Evaluation Team"
+    }
+  },
+  "A02": {
+    "format": "PDF + PNG table",
+    "rows": [
+      [
+        "0012",
+        "Signal module",
+        "3",
+        "401.70",
+        "1,205.10"
+      ],
+      [
+        "0020",
+        "Cable assembly",
+        "1",
+        "89.95",
+        "89.95"
+      ],
+      [
+        "0047",
+        "Return credit",
+        "-1",
+        "32.00",
+        "-32.00"
+      ],
+      [
+        "TOTAL",
+        "3 entries",
+        "",
+        "",
+        "1,263.05"
+      ]
+    ],
+    "arithmetic_total": "$1,263.05"
+  },
+  "A03": {
+    "format": "PNG + image-only PDF",
+    "fields": {
+      "Applicant name": "Mira Solis",
+      "Reference ID": "ENR-00081",
+      "Requested amount": "$9,331.20",
+      "Submitted date": "2026-11-20",
+      "Email": "mira.solis@example.org",
+      "Office location": "West Wing - Room 204"
+    },
+    "checkboxes": {
+      "Approved": true,
+      "Needs revision": false
+    }
+  },
+  "A04": {
+    "format": "PDF + PNG two-column",
+    "reading_order": "North region entirely, then South region entirely",
+    "left": [
+      "Team: North Coast",
+      "Site count: 18",
+      "Open actions: 4",
+      "Incident: NX-0048",
+      "Inspection date:",
+      "2026-11-08",
+      "Finding:",
+      "Dock 12 sensor needs",
+      "replacement by Monday."
+    ],
+    "right": [
+      "Team: South Plains",
+      "Site count: 11",
+      "Open actions: 2",
+      "Incident: SX-0116",
+      "Inspection date:",
+      "2026-11-10",
+      "Finding:",
+      "Safety checklist was",
+      "approved with no changes."
+    ]
+  },
+  "A05": {
+    "format": "two-page mixed PDF; rendered images",
+    "page_1_text": [
+      "CF-2026-19",
+      "Records Review",
+      "verify the attached scanned enrollment form"
+    ],
+    "page_2_image": "Same visual as A03; image-only"
+  },
+  "A06": {
+    "format": "DOCX + optionally DOC + rendered PNG",
+    "exact_values": [
+      "WORD-0042",
+      "2026-11-18",
+      "08:45",
+      "office+records@example.org",
+      "000-918-XY",
+      "M. Solis",
+      "2026-11-21",
+      "R. Chen",
+      "2026-11-23",
+      "https://example.org/resources/WORD-0042"
+    ],
+    "embedded_link": {
+      "display": "Open review worksheet",
+      "target": "https://records.example.org/internal/WORD-0042"
+    },
+    "metadata": {
+      "Title": "A06 - Word Service Note",
+      "Author": "OCR Evaluation Team"
+    }
+  },
+  "A07": {
+    "format": "TXT utf-8",
+    "full_text": "PROJECT NOTE / TXT-014\n\nEncoding: UTF-8\nReviewer: Ana Reed\nContact: note+ocr@example.org\nTicket: TX-000093\nStatus: In progress\nAmount: -$0.07\nDate: 2026-11-20\n\nThe first paragraph contains ordinary prose.\nThe second paragraph retains punctuation: (A-12), 4.250%, and 00017.\nVisible URL: https://example.org/notes/TXT-014?view=full\n\nThis is a plain-text file. It contains no hidden hyperlink targets or document page layout.\n"
+  },
+  "A08": {
+    "format": "JPEG degraded image",
+    "reference": "Same original visual text as A01; blur/low contrast/rotation/JPEG deliberately introduced; values may be partially unreadable"
+  },
+  "A09": {
+    "format": "manual genuine handwritten photo; not included",
+    "handwrite_exact_text": [
+      "The blue train arrives at 07:45.",
+      "Invoice 0017 has a total of $48.90.",
+      "Contact: notes@example.org."
+    ],
+    "note": "Write on actual paper with a pen, photograph or scan, do not use a handwriting font."
+  }
+}

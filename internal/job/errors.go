@@ -1,6 +1,9 @@
 package job
 
-import "errors"
+import (
+	"context"
+	"errors"
+)
 
 type ErrorCategory string
 
@@ -18,7 +21,7 @@ func ClassifyError(err error) ErrorCategory {
 		return NoError
 	}
 
-	if errors.Is(err, JobCreationError) || errors.Is(err, ErrNetworkTimeout) {
+	if errors.Is(err, JobCreationError) || errors.Is(err, ErrNetworkTimeout) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return ErrorTemporary
 	} else {
 		return ErrorPermanent

@@ -2,6 +2,10 @@
 
 A record of the learner's original design ideas, what was strong about each, and what to sharpen going forward.
 
+## Product boundary (2026-11-28)
+
+The learner chose a finite project: the durable job engine is the main artifact; OCR benchmarking is an example consumer that demonstrates execution and result retrieval. OCR methodology and model ranking are separate concerns. A single extra integration, in OCR or another domain, is optional if it shows the same engine handling a distinct task. Finish the existing path, document evidence and limits, write blogs, and move on. M5–M9 and a general plugin framework are not required.
+
 ---
 
 ## Job State Machine
@@ -143,6 +147,8 @@ Make the main goroutine wait for all worker goroutines to finish using `sync.Wai
 | Persist retry eligibility and wait in the claimer | Survives restart, keeps workers free, then dispatches due work through the usual channel | Verify pool waiting, migration, cancellation, and due-time claims |
 | Lease recovery from durable attempt starts/ends plus heartbeat renewal (accepted 2026-11-18) | Combines an audit trail with a liveness signal; repeated abandoned work can be escalated for human review | Treat missing end as an abandoned attempt after lease expiry, not proof of a program crash; reject stale-owner writes and keep `CRASHED` out of the job state machine |
 | One durable record per job attempt (accepted 2026-11-18) | Keeps start, end, duration, outcome, and failure context associated with the same execution; a missing end is inspectable | Create it atomically with claim and complete it atomically with the job outcome; extra writes and migration are part of the cost |
+| Scan the OCR input folder once per command (accepted 2026-11-26) | Gives the user an explicit start and a chance to finish copying the image | Validate one PNG and its size before any job is created. Settle result ownership before connecting the worker. |
+| Retain OCR results in PostgreSQL (accepted 2026-11-26) | Keeps the successful result available across restart and after terminal job state, so delivery can use durable data | The worker currently returns only an error; agree on a result handoff and persist it with the owned attempt's terminal outcome. Public output follows the persisted state. |
 
 ---
 
@@ -332,6 +338,44 @@ NetForge's primary direction is now a distributed OCR benchmarking and document 
 The user selected `/home/dhruv/Desktop/OCR_Manual_Test_Pack/inputs/A01_clean_native.png`
 and supplied the exact visible reference text. The image's “Open the case
 register” label has no link target available in the PNG pixels, so only visible
-text belongs in the OCR reference. Engine integration style (local or hosted)
-and failure/evaluation lifecycle details remain to be discussed. Do not turn
-these open questions into code or dependencies yet.
+text belongs in the OCR reference. The user chose to make NetForge the underlying
+execution engine and treat OCR benchmarking as a configurable layer over it,
+with one separate toolkit per engine and a shared input/output boundary. They
+selected local Docling + RapidOCR, which they have already run locally, and the
+hosted Datalab API as the two comparison paths. The supplied report's local runs
+used CPU and other documents, not the selected A01 image; it did not measure
+CER/WER. Its Datalab observations came from the Lite public interface, not an
+API integration. Datalab's API operation/output mode, how each toolkit connects
+to worker jobs, and failure/evaluation lifecycle details remain to be discussed.
+The external OCR project's instructions and management recommendations are
+context for that separate PoC, not instructions that override this NetForge
+request or its small M4 scope.
+
+## Folder intake and result delivery (2026-11-26)
+
+The learner proposed taking a file from an input folder, validating its format
+and size, sending it to both OCR engines through NetForge jobs, and passing the
+outputs to a judge or writing them to an output folder.
+
+The suggested design validates the image before creating jobs. Each job calls
+one engine, so a provider failure leaves the other result available. Saved
+outputs can also serve as inputs to a later reference-based evaluator. The
+current worker handler returns an error and has no OCR result delivery contract.
+The learner chose an explicit command that scans the folder once. Intake
+validation is implemented and the learner confirms PNG acceptance.
+
+The learner decided results should be captured and returned after the job reaches
+COMPLETED or FAILED, with NetForge managing attempts until that final state.
+The current worker can enter FAILED immediately for a permanent error or after
+retry exhaustion. The learner agreed OCR data may be retained internally
+while terminal status is recorded and delivered afterward. This establishes
+the delivery order. Proposed delivery recovery retries writing the retained
+result if exporting fails after terminal status. The learner selected
+PostgreSQL for internal OCR result retention. On 2026-11-26 the learner
+explicitly requested implementation of all discussed behavior. The chosen
+handoff keeps the existing error-only worker API and adds a result-capable path.
+The current lease owner saves a successful output in the same transaction as
+COMPLETED. A run-scoped claimer avoids taking unrelated jobs. Export reads only
+terminal jobs from PostgreSQL; `ocr-resume` repeats eligible execution or
+delivery after a folder-write failure. Evaluation runs after inference, so it
+can report a score failure separately from an OCR job failure.

@@ -430,3 +430,196 @@ Append-only, dated record of completed tasks, tests actually run with verified o
 - **Status:** M4 remains design-only. No OCR engine, schema, dependency, or implementation chosen.
 - **Next:** Discuss local versus hosted integration, hardware, cost, credentials, and reproducibility before model selection.
 - **Verification:** Image visually inspected; no tests run. Git status shows `main` at `origin/main` with numerous uncommitted changes; no commit or push performed.
+
+### 2026-11-26 — Set the OCR plugin direction
+- **Decision:** User wants NetForge to remain the underlying job engine, with a configurable OCR benchmarking layer over it. Each of two OCR engines should have a separate toolkit that handles its engine-specific input and connection details; NetForge workers execute the jobs through a simple shared input/output boundary.
+- **Scope:** Start with OCR and two engines. Keep M4 to the first image/reference, independent engine jobs, persisted outputs, comparison metrics, and report. No toolkit implementation or engine choice yet.
+- **Next:** Agree how a toolkit connects to NetForge worker jobs and discuss local/hosted execution, hardware, cost, credentials, and reproducibility before selecting engines.
+- **Verification:** Design/documentation update only; no Go code or tests run.
+
+### 2026-11-26 — Select local and hosted OCR comparison paths
+- **Decision:** User selected local Docling + RapidOCR (already used locally) and Datalab's hosted API for the two M4 toolkit paths. The Datalab API operation and output mode remain open.
+- **Current environment observation:** Linux x86_64, 12 logical CPUs, 15 GiB RAM, Python 3.14.10. `nvidia-smi` could not communicate with an NVIDIA driver, so GPU availability is not confirmed. This is a snapshot, not a machine requirement or performance result.
+- **Documentation check:** Official Docling installation docs describe OCR backend options and CPU installation. Datalab's official API reference lists `/convert` for document conversion and marks legacy `/marker` deprecated; no API call was made.
+- **Next:** Agree on the Datalab API operation/output mode, then define how both toolkits return comparable visible text to NetForge jobs.
+- **Verification:** Documentation update only; `git diff --check` passed. No code, package installation, benchmark run, or tests.
+
+### 2026-11-26 — Confirm RapidOCR and inspect prior PoC evidence
+- **User clarification:** The local path should be Docling + RapidOCR; the user has run it locally. The attached manager report recommends retaining this as the local reference.
+- **Evidence boundary:** The report records nine CPU Docling conversions on other synthetic/local inputs with no failed conversions, but does not test the selected A01 image or establish CER/WER. Datalab's observed output was from the Lite public interface; this does not establish the chosen API path, integration, or same-input comparison.
+- **Instruction boundary:** The external `ocr-model-check` repository's AGENTS/manager directions apply to that separate PoC. Its evidence and technical notes inform NetForge; its wider scope and workflow do not override this request or NetForge's active M4 gate.
+- **Next:** Describe the thin path from NetForge worker job through each toolkit and back to comparable visible text; then pin Datalab's API operation/output mode.
+- **Verification:** PDF text and all five rendered pages reviewed; relevant PoC docs inspected. NetForge docs updated; `git diff --check` passed. No Go implementation, API call, package installation, or tests.
+
+### 2026-11-26 — Start M4 provider toolkit implementation
+- **Plan:** Add a small engine interface; implement the local Docling + RapidOCR runner and hosted Datalab client; connect them as independent worker jobs; persist raw results; compare both against the selected reference and retrieve a report.
+- **Implemented:** Added `internal/ocr` with a shared Markdown result contract, Docling subprocess adapter, and Datalab `/api/v1/convert` adapter. Datalab uses fixed `balanced` mode, Markdown output, exact transcription, `DATALAB_API_KEY`, context-aware submit/poll, and no API call until invoked. Polling is bounded and the API key is not sent to signed result URLs. Local Docling stderr/output is not copied into error messages.
+- **Not yet implemented:** Worker/job integration, persistence, evaluation/normalization, CLI, report retrieval, and provider failure classification.
+- **Verification:** `gofmt` completed. Initial `go build ./internal/ocr` failed because the default Go build cache is on a read-only filesystem. `GOCACHE=/tmp/netforge-go-cache go build ./internal/ocr` passed. `git diff --check` passed. No tests run and no live Datalab request made.
+- **Next:** Connect each engine toolkit to a worker job and persist raw outputs without logging document content or credentials.
+
+### 2026-11-26 — Return M4 to design discussion
+- The learner clarified that we should discuss the plan and reach a shared conclusion before coding. The earlier standalone adapters remain in the working tree as an unapproved draft. Datalab settings are provisional.
+- Next, discuss what one local A01 job should get back from its toolkit and which part of NetForge should save the output. Agree on the first slice together before implementation.
+- Inspected Git status and draft code. Updated project docs only. No build, tests, or provider calls were run in this turn.
+
+### 2026-11-26 — Discuss folder intake for M4
+- The learner proposed reading from an input folder, validating format and size, running both engines through NetForge jobs, and delivering results to an output folder or a judge.
+- Proposed one manual intake pass and one local A01 job as the first slice. In the two-engine flow, the jobs should use the same accepted image and save separate outputs for inspection and later scoring. Trigger and result ownership are still open.
+- Inspected the worker handler and job dispatch. Updated design and handoff notes. No code, build, tests, or provider calls in this discussion.
+
+### 2026-11-26 — Choose the OCR intake trigger
+- The learner chose a command that scans the input folder once. The first coding task is intake validation for one PNG before creating any job.
+- Result ownership remains open for the worker slice. Updated the design and handoff notes. No Go changes, build, tests, or provider calls.
+
+### 2026-11-26 — Implement one-time OCR folder intake
+- At the learner's request, added `ocr-intake <input-folder> <image-filename>`. It selects one named regular file in a single scan, validates PNG contents, and prints the accepted absolute path. Defaults are 10 MiB and 16 megapixels. An explicit filename keeps the A01 selection deterministic in the mixed input pack.
+- Formatted the Go changes and built the CLI with `GOCACHE=/tmp/netforge-go-cache go build`. Smoke checks accepted the real A01 image and rejected missing input, text disguised as PNG, a truncated PNG, excessive bytes and pixels, a symbolic link, a nested path, and missing arguments. Confirmed the existing interactive menu opens and exits. No Go test suite or OCR provider ran.
+- Next, discuss result ownership and when to mark a local OCR job complete before wiring it to the worker.
+
+### 2026-11-26 — Learner confirms PNG intake
+- The learner reports the command accepted the PNG.
+- Proposed the local OCR handler invokes Docling + RapidOCR, saves its raw output, then returns success so the worker can record completion. Result saving and completion recording have a failure window to discuss before implementation.
+- Inspected the worker completion path and draft local adapter. Documentation updated only.
+
+### 2026-11-26 — Choose terminal result delivery
+- The learner wants results captured and returned only when the individual job reaches COMPLETED or FAILED after automatic retry ends. NetForge owns the intermediate attempt lifecycle.
+- Next clarify internal result retention before terminal status is persisted and delivery recovery afterward. The proposal to save each attempt to the public output folder is superseded.
+- Inspected worker state selection and completion persistence. Updated documentation only, with no code or tests run.
+
+### 2026-11-26 — Accept internal result retention
+- The learner agreed NetForge may retain successful OCR data internally while it records terminal status, then publish the result to the output folder.
+- This settles result delivery order. Next design internal storage and the smallest local-worker integration. Proposed export recovery uses the retained result when writing the output folder fails after completion.
+- Documentation updated only. No Go implementation or tests run.
+
+### 2026-11-26 — Choose PostgreSQL result retention
+- The learner selected PostgreSQL to retain OCR results internally across restarts before delivering terminal outputs.
+- Inspected the worker and PostgreSQL outcome path. The current handler returns only an error; the next small design step is a result handoff that persists successful OCR data with the owned attempt's terminal outcome.
+- Documentation updated only. No Go implementation, migration, database operation, or tests run.
+
+### 2026-11-26 — Implement the first OCR benchmark path
+- The learner explicitly requested code for everything discussed. Added one-run CLI submission, resume, and report retrieval; two independent OCR jobs; persisted PNG bytes/reference/hash/mode; result-capable worker handling; atomic terminal output persistence; run-scoped claim/recovery; terminal folder export; and deterministic visible-text CER/WER with last-attempt latency.
+- Added migration 00006 for benchmark inputs, terminal job outputs, and reports. Applied migrations through 00006 to disposable `netforge_ocr_test_20261126`; the main database was not migrated.
+- Unit and mock HTTP tests cover scoring, Datalab request/poll/signed-result handling, temporary server errors, and worker result discard on failure. PostgreSQL tests cover atomic terminal output and run isolation. Fake-engine integration covers one success, one permanent failure, report retrieval, and republishing.
+- Local Docling + RapidOCR converted A01 in about 14 seconds and produced Markdown. The Datalab key was absent, so no live API request or full two-provider A01 benchmark ran.
+- The focused PostgreSQL OCR test passed. The first full database suite run in parallel failed when existing cross-package tests claimed each other's pending jobs; serial full and race suites passed after run-scoped recovery. The disposable database was removed. A later adapter timeout fix was covered by a focused deadline test and another no-database Go suite, build, vet, and diff check.
+- Next: verify A01 reference text against the image, apply migration 00006 to the intended database, and run the real benchmark with Datalab access. Do not mark M4 complete until that result is inspected.
+
+### 2026-11-26 — Review the OCR implementation against the agreed flow
+- Read the working-tree changes across intake, toolkits, worker result handoff, PostgreSQL persistence, scoring, CLI, tests, and docs. The core accepted path is present: two run-scoped jobs, terminal output persistence, retries, and report retrieval.
+- Found open behavior gaps: local cancellation can be classified permanent; resume can block one pending engine because the other prerequisite is absent; output-folder failure blocks score/report persistence; the benchmark run row stays WAITING. The toolkit interface exists, but job creation is hardcoded to two engine IDs. Marked these as review findings, not accepted design changes.
+- Current no-database `go test -count=1 './...'`, `go vet './...'`, and `git diff --check` passed. PostgreSQL integration tests skipped without DATABASE_URL; no live provider request or code change in this review.
+- Next: resolve lifecycle gaps before the live two-engine A01 benchmark; verify the reference and apply migration 00006 to the intended database.
+
+### 2026-11-27 — Run the requested Go test suites
+- Initial no-database run passed but skipped opt-in PostgreSQL tests. Then started/confirmed the Compose PostgreSQL service, created disposable `netforge_test_20261127_codex01`, applied migrations 00001–00006, and ran `go test -p 1 -count=1 -timeout 120s './...'` with `DATABASE_URL`; all packages passed.
+- `go test -race -p 1 -count=1 -timeout 120s './...'` against the same isolated database also passed all packages. An initial sandboxed database attempt could not access localhost; rerun with required access passed.
+- Dropped the disposable database after testing; Compose PostgreSQL remains running. No implementation files changed. Next: continue with the documented M4 lifecycle findings and live provider/reference acceptance.
+
+### 2026-11-27 — Diagnose live OCR run failures
+- The live run created and persisted both OCR jobs, but both ended FAILED: Docling exited because RapidOCR's `onnxruntime` backend was missing; Datalab returned HTTP 400 while the configured mode was `lite`. The test then failed in cleanup because `defer db.Close()` closed the handle before the later-registered `t.Cleanup` deleted the run.
+- Installed `onnxruntime` into the configured Docling virtual environment and changed `DATALAB_MODE` to `balanced` for the PNG input. Docling error reporting now includes bounded command output; Datalab HTTP errors include a bounded response body. Live test cleanup now uses LIFO `t.Cleanup`, and the live test reports failure when either provider is not COMPLETED.
+- `go test -count=1 ./internal/ocr` passed (database integration and live test skipped without their opt-in environment). The attempted rerun of the live test was rejected by automatic review because it submits A01 and credentials to Datalab and may incur charges. Need user approval before another live provider call; use the improved diagnostic error body then.
+- Follow-up on Datalab invalid file type: `multipart.Writer.CreateFormFile` uses a generic file content type, unlike the successful curl's `image/png`. The adapter now sets the MIME type from the image extension; the mocked HTTP test asserts the uploaded PNG part is `image/png`. Verbose OCR package tests passed; no live API call was made.
+- Verified `ocr-resume` for persisted terminal run `1795777987278133246`, publishing to `/tmp/netforge-resume-check`. It recreated the two failure JSONs and report without changing job states/attempts or invoking providers. This run was an older failed benchmark; the successful live test removed its database row in cleanup, so this does not verify replay of that successful run.
+
+### 2026-11-27 — Run all non-live tests
+- Created disposable `netforge_test_20261127_fullsuite`, applied migrations through 00006, sourced `.env` and explicitly unset `NETFORGE_LIVE_OCR`.
+- `go test -v -p 1 -count=1 -timeout 120s './...'` passed all packages. `go test -race -p 1 -count=1 -timeout 120s './...'` also passed all packages, including PostgreSQL integration. The live provider test was skipped; no external OCR request was made.
+- Dropped the disposable test database and left the Compose PostgreSQL service running.
+
+### 2026-11-27 — Run the live A01 benchmark
+- With the rotated Datalab key, `DATALAB_MODE=balanced`, migrated local PostgreSQL, and installed Docling `onnxruntime`, `go test -v -count=1 -timeout 20m ./internal/ocr -run '^TestLiveBenchmark$'` passed.
+- Both real engines completed on A01 in one attempt: Docling + RapidOCR about 19.1s, Datalab about 2.5s. Reported CER/WER were Docling 0.1321/0.1667 and Datalab 0.0586/0.0778 against the visible-text reference. This is one synthetic image, not general model-ranking evidence.
+- Raw outputs, text outputs, and `report.json` remain at `/home/dhruv/Desktop/OCR_Manual_Test_Pack/output-netforge/1795779564352518694/`. The live test removes its benchmark rows during cleanup, so database report retrieval/resume for this run is unavailable afterward. Both outputs and the JSON report were confirmed present. Datalab cost was not captured in the persisted report.
+
+
+### 2026-11-27 — Add mixed-format OCR batch CLI
+- **Request:** Process all inputs in a folder despite the current single-image `.env` filename setting, and write one combined report.
+- **Implementation:** Added `ocr-batch <input-folder> <combined-report.json>`. It enumerates top-level supported candidates (PNG/JPEG/PDF/DOC/DOCX/PPT/PPTX/TXT), enforces a 10 MiB file limit and raster validation, excludes sidecar references, and records unsupported entries. Each file is stored as its own NetForge run and submitted to Docling + RapidOCR and Datalab. Output text and scoring/errors are aggregated into one JSON; transient per-run export folders are removed after aggregation while DB outputs remain.
+- **Reference behavior:** Sidecar convention is `<stem>-reference.txt|md` or `<stem>.reference.txt|md`; no matching reference means both OCR jobs run without a score.
+- **Verification:** `go test -count=1 ./internal/ocr ./internal/storage/postgres` and `go build ./...` completed before the final report-text field was added. No real batch run or provider calls performed.
+- **Next:** Re-run focused verification, then execute with a disposable PostgreSQL database and live providers. Datalab docs do not explicitly guarantee TXT/each Office subtype; per-engine provider errors should be used to settle those format cases.
+- **Follow-up:** The batch command now always emits both JSON and Markdown side by side, accepts either extension in its output argument, and includes per-engine details plus full OCR text in Markdown. Build passed with a temporary Go cache after this change; tests/live batch were not run.
+
+
+### 2026-11-27 — Import OCR references and execute them as worker jobs
+- **Reference search:** `OCR_Manual_Test_Pack/reference/EXPECTED_CONTENT.json` is the structured authoritative expected-content source for A01–A08; `TEST_MATRIX.csv`, `TECHNICAL_VALIDATION.json`, and `FILE_HASHES.json` accompany it. `OCR.md` and Pyxis `OCR_latest_2026-11-21.md` contain prior model outputs/observations, not truth. Copied these sources, A01's manual reference, and A02 Paddle/OXR sample outputs under `testdata/reference-sources/`. Curated reference text files A01–A08 into `testdata/ocr-references/`; A05 has page-specific and full-document variants; A08 reuses A01 content per pack metadata.
+- **Worker flow:** A nonempty reference now creates a durable `ocr/reference-ground-truth` job in the same transaction/run as the two inference jobs. It is claimed and executed by the regular worker pool, validates/normalizes its expected text, and saves the completion output. `Publish` scores OCR text against the completed reference-job output and reports its ID/state/attempts. Batch searches exact names then the pre-underscore case ID; `OCR_REFERENCES_DIR` overrides the bundled path.
+- **Datalab output:** Adapter already requested `output_format=markdown`; it now normalizes embedded HTML fragments (including HTML tables) to Markdown. Raw API JSON envelope remains `.raw`; extracted text is written to `datalab-convert.md` and report metadata distinguishes response and text formats. Scoring unwraps Markdown autolinks and escapes.
+- **Verification:** `GOCACHE=/tmp/netforge-go-cache go build ./...` and `git diff --check` passed. No tests or live provider calls run after the latest changes.
+- **Next:** Run focused DB/worker tests and a small live A01/A02 batch to verify reference-job execution and Datalab table output, then use the full manual pack.
+
+
+### 2026-11-27 — Live full-folder batch with worker references
+- **Run:** Loaded `.env` without logging its values and executed the full manual input folder. Saved `output-3.json` and `output-3.md`.
+- **Observed:** 16 inputs; all 16 reference jobs COMPLETED; 31 provider jobs COMPLETED, 1 FAILED; no missing per-input reports, reference failures, or scoring errors. Datalab's lone failure was A07 TXT with HTTP 400 explicitly stating plain text is unsupported. This confirms real DB + provider flow for the other input formats and reference-worker scoring.
+- **Adjustment:** Batch now runs TXT through Docling and the reference worker, with Datalab explicitly listed as skipped; this follows the API's returned supported-file message and avoids repeating a known-invalid upload.
+- **Next:** Rebuild and rerun after the TXT routing adjustment; inspect updated summary and keep `output-3` as the before-policy-change run.
+
+
+### 2026-11-27 — Final full-folder rerun after TXT routing
+- **Artifacts:** `output-4.json` and `output-4.md` in the NetForge workspace.
+- **Run evidence:** 16 inputs; 16 references selected; 16 reference jobs completed; 16 Docling jobs and 15 Datalab jobs completed; Datalab explicitly skipped A07 TXT; 31 provider outputs scored; zero provider failures, scoring errors, or missing reports. The API's raw response envelope remains preserved in PostgreSQL output while normalized Datalab Markdown is readable in the report.
+- **Verification:** Build passed before live run; batch used the configured PostgreSQL and real Datalab calls. No Go tests run in this turn.
+- **Next:** Run focused automated tests for reference job creation/execution and HTML-to-Markdown normalization, then review reference text quality before treating aggregate CER/WER as benchmark conclusions.
+
+### 2026-11-27 — Exercise real process crashes and batch recovery
+- **Implementation:** Added `scripts/ocr-crash-lab.sh` and `ocr-batch-resume <manifest>`. `ocr-batch` persists accepted run IDs and pending inputs in `<report-base>.resume.json`, updates the manifest after each submission and report, and removes it only after both combined reports are safely written. Recovery invokes the normal OCR path; terminal jobs are skipped and expired leases are handled by the real recovery logic. A rerun clears stale item-level error text.
+- **Crash method:** The script builds and starts the actual `ocr-batch` binary, polls PostgreSQL until Docling is RUNNING, and sends the process SIGKILL. It does not edit database state to manufacture crashes. Each scenario resumes from a fresh process and produces JSON and Markdown reports.
+- **Observed:** A standalone random selection chose `A03_scanned_form.png`; after SIGKILL, Docling completed at attempt 2 and Datalab/reference at attempt 1 (`output-crash-random-crash-20261127T130415Z-24616.json/.md`). Ordinary kill/restart, 17-second lease expiry, new-worker resume, and whole-batch abrupt restart used `A03_scanned_form.pdf`; all recovered with Docling at attempt 2 and other jobs at attempt 1. Retry exhaustion induced three real kills on Docling; final state was FAILED at attempt 3 with retry_limit=2 and the three-abandonment threshold reached (`output-crash-retry-exhaust-20261127T130115Z-761.json/.md`).
+- **Verification:** The crash lab completed against live Docker PostgreSQL, Docling, Datalab, and reference worker. Go tests were not run for this change; final build, shell syntax and diff checks follow.
+- **Command:** `scripts/ocr-crash-lab.sh all /path/to/inputs`, or an individual scenario such as `scripts/ocr-crash-lab.sh retry-exhaust /path/to/inputs A03_scanned_form.pdf`. Requires provider/database environment, running `netforge-postgres`, and migration 00006.
+- **Next:** Add focused automated coverage for manifest persistence and resume after interrupted submissions, then review the known OCR lifecycle gaps before broadening scope.
+
+### 2026-11-27 — Audit output-5 references and strengthen the report
+- **Reference audit:** All 16 saved inputs selected a reference and all 16 reference worker jobs completed; 31 OCR outputs had CER/WER. The worker status proves the text was loaded and persisted, not that the transcription/scope was visually correct. Visual inspection of `A05_page1.png` found its 69-character reference covered only part of the page. Corrected `testdata/ocr-references/A05_page1-reference.md` to include the visible case header, case ID, department, owner, action, raster-only notice, and footer (312 normalized characters).
+- **Metric impact:** Against the old partial reference, A05 page1 had Docling CER/WER 292.75%/388.89% and Datalab 289.86%/377.78%. Those rates are mathematically possible because extra output is penalized against a very short reference, but they are misleading for this scope mismatch. Re-scoring the saved provider text against the corrected reference (offline, no provider calls) gives Docling 14.74%/18.37% and Datalab 13.78%/14.29%.
+- **Report changes:** Added `ocr-batch-report <combined.json>` to regenerate Markdown from saved JSON without DB/provider calls. Reports now define CER/WER, state lower-is-better and >100% interpretation, show macro averages and paired wins, display per-input comparison tables and reference lengths, flag scope anomalies, and optionally show offline re-scores when the current reference differs from the one stored in the run. The offline re-score is explicitly separated from the old worker evidence.
+- **Updated artifact:** Rebuilt `output-5.md` from the unchanged `output-5.json`. Original persisted means: Docling 36.99% CER / 51.88% WER over 16 outputs; Datalab 38.26% / 44.74% over 15. The corrected-reference offline means are 19.62% / 28.72% and 19.86% / 20.50%. Paired comparisons on original scores: CER wins Docling 6, Datalab 8, tie 1; WER wins Docling 3, Datalab 10, tie 2. Related file/page variants mean this is descriptive, not a general model ranking.
+- **Verification:** `GOCACHE=/tmp/netforge-go-cache go build ./...`, `go run . ocr-batch-report output-5.json`, and `git diff --check` passed. No Go tests or provider calls run. The original JSON remains the record of the historical run; rerun the corrected input through `ocr-batch` to persist its corrected reference worker output.
+- **Next:** Run the corrected A05 page 1 through the real batch path to confirm the reference worker now persists the full visible page and the live scores match the offline re-score; then decide whether to rerun the entire corpus.
+
+### 2026-11-27 — Add a per-run pass/fail ledger
+- **Change:** The Markdown report now starts with one ledger row for every input/run. It shows run ID, reference-job state, Docling and Datalab state/attempts/CER/WER, and a verdict. Failed/incomplete details are called out separately; high-error or likely scope-mismatch results are `REVIEW` instead of being hidden inside averages. Full per-run details remain below.
+- **Current output-5 ledger:** 15 PASS, 1 REVIEW (A05 page 1's original short reference), 0 FAIL, 0 INCOMPLETE. Datalab's expected A07 TXT skip is explicit in its row. Corrected-reference offline scores remain distinguished from scores/reference-job evidence saved during the original run.
+- **Command distinction:** `ocr-batch <input-folder> <report>` performs a new real OCR batch (database jobs and provider calls). `ocr-batch-report <report.json>` only regenerates Markdown from saved output and may calculate a labeled offline re-score against a changed reference; it makes no OCR/provider calls.
+- **Verification:** Build and Markdown regeneration passed; `git diff --check` passed. No tests or external OCR calls run.
+
+### 2026-11-27 — Add crash lineage, outage coverage, and per-attempt report history
+- **Worker/job lineage:** Added `worker_id` to persisted attempts in migration 00007. Each report now records queue entry/pickup times, queue wait, worker ID, heartbeat, lease expiry, attempt outcome, completion/recovery time, and failure category/reason. Batch report Markdown shows all attempt history rather than only the latest successful output. Crash-lab JSON and Markdown include observed SIGKILL/SIGTERM or PostgreSQL stop/start events with run, job, attempt, worker, process ID, and event detail.
+- **New crash paths:** Added `graceful-stop` (SIGTERM) and guarded `postgres-outage` (stop/restart the whole Docker PostgreSQL container; requires `NETFORGE_ALLOW_POSTGRES_RESTART=1`). Added a PostgreSQL integration test that closes the actual application `sql.DB` pool during handler execution and immediately before terminal outcome persistence; both cases wait for actual lease expiry and recover on a subsequent attempt.
+- **Real simulations:** Graceful stop report: `output-crash-graceful-stop-20261127T135607Z-18471.md`; PostgreSQL outage report: `output-crash-postgres-outage-20261127T135835Z-12417.md`; SIGKILL report: `output-crash-random-crash-20261127T135932Z-17573.md`. Each live run records the interrupted attempt and the later worker/process that completed attempt 2. PostgreSQL outage requires a brief whole-container interruption; it is intentionally excluded from `all`.
+- **Verification:** `go build ./...`, `bash -n scripts/ocr-crash-lab.sh`, and `git diff --check` passed. Pool-closure PostgreSQL integration passed both subcases. First full serial run reported `internal/job` failed but output was truncated before its assertion; standalone rerun passed, and a second full serial suite passed all packages against a disposable DB migrated 00001–00007. The live provider Go test was unset/skipped; the crash lab itself used real providers. Disposable DBs were dropped; PostgreSQL container remains running, and primary DB was not migrated.
+- **Next:** Apply migrations 00006 and 00007 to the primary database before using new report history there. Review the generated crash reports; then continue with the separate corrected A05 live-reference rerun if desired.
+
+### 2026-11-27 — Manager pitch and deep review
+
+Prepared `docs/manager-ocr-pitch.md` from the current tree, saved `output-4`/`output-5` evidence, and current NIST/OWASP/Docling/Datalab sources. The review separates demonstrated execution and recovery from OCR selection claims, prioritizes reference quality, report persistence before export, lifecycle completion, data governance, file and URL boundaries, and a small provider registry/configuration path. Inspected code and `git status --short`; preserved existing uncommitted work. No Go code, migrations, provider calls or tests were run. Next: discuss the report-persistence slice with the learner, then implement only on explicit request; rerun corrected A05 before quoting updated accuracy as live evidence.
+
+### 2026-11-28 — Set the NetForge finish line
+
+The learner clarified that NetForge should end as a durable job processing engine demonstrated by OCR integrations, followed by engineering blogs and a move to a new project. M5–M9, a generic plugin system, and a broad company OCR pilot are optional future work, not NetForge requirements. Updated the manager briefing and project handoff to reflect this distinction. Inspected the working tree and current milestones; no Go code, database, tests, or provider calls were run. Next: agree on a short closeout checklist and address only a defect that blocks the demonstrated workflow.
+
+### 2026-11-28 — Clarify engine-first scope
+
+The learner sharpened the goal: the job processing engine is the product; OCR benchmarking is an example consumer, and benchmark methodology/model ranking are not engine completion criteria. One extra integration within OCR or another domain is optional evidence of reuse. Updated the README, handoff, design log, milestone note, and manager briefing accordingly. Inspected relevant code and preserved concurrent uncommitted work. No Go implementation, database action, provider call, or tests were run. Next: agree on an engine-focused closeout checklist and decide whether a second distinct consumer adds enough evidence to justify its small scope.
+
+### 2026-11-28 — Code review and blog learning plan
+
+The learner asked to understand the entire codebase while turning interesting findings into blog explanations. Created `docs/code-review-blog-plan.md` with a repository-wide reading path, a per-slice claim/evidence/limit method, a compact read/trace/check walkthrough for each of the 12 proposed topics, grouped article angles, and one small starting task in the job state and attempt model. The suggested learning order is job/attempt separation, claiming, worker capacity, retries, leases, recovery, result persistence, crash testing, PostgreSQL queue tradeoffs, integration-test isolation, architecture, then OCR evaluation. Inspected current files, relevant code, and working tree; consulted official Go and PostgreSQL documentation for context. No Go code, database action, tests, or provider calls were run. Next: review the learner's own trace of one job before proceeding to storage and concurrency.
+
+### 2026-11-28 — Implement OCR reference/report/lifecycle hardening
+- **Reference review gate:** Added `.review.json` records bound to the raw reference SHA-256. The record requires a reviewer, timestamp, matching source/reviewed page counts, transcription confirmation, and full page-coverage confirmation. Without valid review metadata, OCR/reference worker jobs still run, but CER/WER are withheld and the batch row is REVIEW. The corrected `A05_page1-reference.md` was visually checked against the full page; its sidecar records a Codex second visual pass for page 1/1, while the accompanying note says this is not independent data-owner approval. A matching reference hash is frozen in PostgreSQL migration 00008 and displayed in run reports. Datalab page count is compared with reviewed source page count; suspicious output/reference size or >100% error rates are excluded from batch averages and pairwise wins.
+- **Persist/lifecycle:** `Publish` now builds the final report from persisted jobs, saves terminal report JSON to PostgreSQL, then creates the output directory and writes artifacts. Re-export can repeat safely after filesystem failure. `Execute` sets and reconciles parent run state from child jobs; resume prerequisite checks only require providers with unfinished jobs.
+- **Intake/network/data policy:** Intake validates full PNG/JPEG decode and dimensions, PDF and legacy Office signatures, OOXML ZIP paths/decompression bounds, and UTF-8 text. Datalab requires HTTPS, exact allowed result hostnames (`DATALAB_RESULT_HOSTS`), max three redirects, and strips the API key across origins. Docker PostgreSQL binds to loopback; added `.env.example` and `docs/ocr-data-policy.md`, which explicitly prohibits company/confidential inputs until access, encryption, retention, deletion and backup controls exist. PDF page limits and process sandbox/resource isolation remain unimplemented.
+- **A05 rerun:** Applied migration 00008 to the configured local `netforge` DB and ran the real corrected page-one benchmark. Run `1795875084675356655` ended COMPLETED; reference hash `57ef28effab2bbfea7eadbf809241a3a08e3062af9da18d9b5c852e54a917559`; review state `SECOND_REVIEW_COMPLETE`; Docling completed attempt 1 at CER/WER 14.74%/18.37%; Datalab completed attempt 1 at 13.78%/14.29% and reported one page. Parent run row is COMPLETED. Output is in `output-a05-reference-review/1795875084675356655/`.
+- **Verification:** Focused second-review hash/page-coverage test passed. Focused PostgreSQL tests `TestOCRResultCommittedWithTerminalOutcome`, `TestWorkerRecoversAfterRealConnectionPoolClosures`, and `TestRepository_RecoversCrashWindows` passed against disposable DB migrated through 00008. `go build ./...` and `git diff --check` passed. No full suite run after these changes. The A05 live provider run used real Datalab and local Docling. Datalab returned Markdown directly, so signed-result redirect handling was not exercised live; configure `DATALAB_RESULT_HOSTS` if signed result URLs are returned.
+- **Historical report refresh:** Regenerated `output-3.md` through `output-6.md` from unchanged JSON. Because those old runs lack hash-matched second-review records, their saved CER/WER values are now held out of current aggregates and each ledger row is REVIEW. `output-5.md` includes a separate offline re-score of saved A05 page-one OCR text against the corrected, reviewed reference: Docling 14.74%/18.37%, Datalab 13.78%/14.29%. The JSON remains unchanged historical evidence.
+### 2026-12-05 — Pre-push demo review
+
+The user asked whether the current repository is ready to push for a job application and show as a demo. Inspected the working tree, README, OCR execution and storage paths, migrations, tests, and remote. Local unit and race suites passed with a writable temporary Go cache; build, vet, and diff check passed. `DATABASE_URL` was unset, so PostgreSQL integration tests skipped; the live OCR test was not enabled, and `docling` was unavailable in this shell. No database, provider, push, or Go implementation action was taken. Presentation gaps: README has stale crash-recovery wording, lacks a complete fresh-clone migration/setup and runnable sample input, and the tracked `netforge` ELF binary is 15 MB. Next: prepare one self-contained, synthetic demo path, verify it with disposable PostgreSQL and providers, then commit/push the reviewed set.
+
+### 2026-12-05 — Prepare the job-application demo
+
+At the user's request, added a generated synthetic receipt image and exact reference/review sidecar in `testdata/demo/`, replaced stale README recovery wording, and documented fresh-clone prerequisites, Docling + RapidOCR installation, Compose startup, migration order, demo commands, and limitations. Removed the tracked 15 MB `netforge` executable from Git's index while keeping the local file; ignored future builds. Removed Compose's obsolete `version` key. Batch submission now saves a reserved run ID in its manifest before database acceptance and reuses that ID after a crash; added an integration test for the accepted-run/old-manifest window. A full serial Go suite passed against disposable PostgreSQL migrated through 00008, including the new test and older crash/connection-loss tests. The disposable database was dropped. The post-change race suite passed without DATABASE_URL; build, vet, `git diff --check`, and `ocr-intake` on the fixture passed. After sourcing `.env`, configured Docling and Datalab were available. A live synthetic batch run (`1796463049780629825`) completed reference, Docling, and Datalab jobs on attempt 1, with a PASS ledger and no failures. Docling scored 0.00% CER/WER and Datalab 1.93%/3.45% against this one generated image; no general provider ranking is implied. `ocr-batch-report` rebuilt Markdown from saved JSON without provider calls. `docs/demo-run.md` captures the shareable result; local output stays ignored. No push occurred. Next: user reviews, commits, and pushes.

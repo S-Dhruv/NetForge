@@ -2,7 +2,9 @@ NETFORGE
 
 Project Charter, Engineering Specification & LLM Teaching Guide
 
-Distributed OCR benchmarking and document intelligence powered by a durable Go job engine  |  Living project document  |  Updated 26 November 2026
+Durable Go job processing demonstrated through OCR benchmarking  |  Living project document  |  Updated 28 November 2026
+
+**Current completion boundary (clarified 2026-11-28):** The durable job engine is the product; OCR benchmarking is an example consumer, not an engine acceptance criterion for OCR quality or model choice. Demonstrate reliable execution and result retention through the existing consumer, optionally add one bounded integration to show reuse, document observed behavior and limits, write engineering blogs, and move on. Later milestone ideas are not required.
 
 | Purpose of this documentThis is the source of truth for any AI assistant teaching, planning, reviewing, or helping implement NetForge. It defines the product, architecture direction, milestones, learning method, engineering standards, and how project context must be maintained. The assistant must teach the user to build the system—not silently build a large opaque codebase on their behalf. |
 | --- |
@@ -22,11 +24,11 @@ When a recommendation conflicts with this document, explain the trade-off and pr
 
 ## 1. Executive summary
 
-NetForge is a distributed OCR benchmarking and document intelligence platform built on a durable Go job engine. The existing engine is the execution foundation; OCR-specific preparation, model integration, normalization, evaluation, and reporting belong in a separate application layer. The project is learning-first and advances through small, verified slices.
+NetForge is a durable Go job processing engine. OCR benchmarking is its first consumer. The engine handles accepted work, bounded execution, retry, lease-based recovery, and terminal result retention; the OCR layer handles provider integrations, comparison, and reporting. The project is learning-first and advances through small, verified slices.
 
-**One-sentence mission:** Use NetForge's durable job engine to run reproducible OCR comparisons against verified reference text, then grow document intelligence only when a measured need supports it.
+**One-sentence mission:** Build a reusable, durable job engine and prove its behavior through real integrations, starting with OCR.
 
-The current product milestone is intentionally small: one plain-text image, two OCR engines, verified reference text, independent inference jobs, raw output persistence, deterministic CER/WER and latency, and a retrievable comparison report. Engine choices and integration approach are not yet decided. No OCR pipeline exists in the repository today.
+The current product milestone is intentionally small: one plain-text image, two OCR engines, verified reference text, independent inference jobs, raw output persistence, deterministic CER/WER and latency, and a retrievable comparison report. Each engine has a toolkit for engine-specific input and connection details behind a shared input/output boundary. The implemented paths are local Docling + RapidOCR and hosted Datalab Convert with configurable mode and Markdown text. Mocked end-to-end behavior is verified; a live two-provider A01 benchmark remains outstanding.
 
 ## 2. Product goals and non-goals
 
@@ -53,7 +55,7 @@ These are not permanent prohibitions. Revisit later only when evidence and user 
 
 ### M4 — One-image OCR benchmark
 
-A user supplies one plain-text image and its exact, manually verified reference text. NetForge creates a benchmark run and independently executes two selected OCR engines through the existing job engine. Each raw output is retained. A deterministic evaluator computes character error rate (CER), word error rate (WER), and inference latency. NetForge persists a comparison report that can be retrieved later.
+A user supplies one plain-text image and its exact, manually verified reference text. NetForge creates a benchmark run and independently executes two selected OCR engines through the existing job engine, using one engine-specific toolkit per engine behind the shared input/output boundary. Each raw output is retained. A deterministic evaluator computes character error rate (CER), word error rate (WER), and inference latency. NetForge persists a comparison report that can be retrieved later.
 
 If one engine fails, the other result remains available. The report distinguishes an inference failure from an evaluation failure and states that a one-image result is not a general model ranking.
 
@@ -75,13 +77,13 @@ Later milestones may add PDFs, datasets, structured extraction, and historical a
 | PR-10 | Configuration safety | Keep credentials out of source control and logs; bound external calls if/when APIs are chosen. |
 | PR-11 | Scope discipline | Add only the smallest behavior required by the active milestone; do not make every pipeline stage a queued job by default. |
 
-M4's exact model choices and execution integration are design questions, not requirements decided in advance.
+The user selected local Docling + RapidOCR and the hosted Datalab API. The first implementation uses Datalab Convert with Markdown text and a recorded, configurable mode. Validate that choice with a live request before M4 acceptance; do not add a generic plugin loader or broader provider support without a demonstrated need.
 
 ## 5. Job model and lifecycle
 
 A job is one bounded unit of work with a stable identity, explicit input, result, retry policy, timeout, and observable lifecycle. A run groups related jobs for one benchmark request. The current implementation uses `WAITING`, `RUNNING`, `STALLED`, `COMPLETED`, and `FAILED`; do not rename or expand states as part of M4 without a demonstrated need.
 
-M4's two inference jobs should be independently inspectable. How evaluation/reporting should relate to those jobs remains a design question; do not assume every pipeline stage becomes a queued job.
+M4's two inference jobs are independently inspectable. Evaluation and reporting run after terminal job outcomes and are not separate queued jobs in this first version.
 
 The existing model includes attempt count, retry eligibility, lease expiry, attempt history, heartbeat, outcome, and failure reason. New OCR result records should be designed only when the first workflow is concrete.
 
@@ -115,7 +117,7 @@ Start as a modular monolith. Keep the existing Go job engine domain-agnostic. Ad
 | --- | --- |
 | Existing job engine | Durable jobs/runs, storage, bounded workers, claims, leases, retry scheduling, and recovery. |
 | OCR benchmark use case | Accept a benchmark request, coordinate the two inference jobs, evaluate available results, and persist/retrieve the report. |
-| OCR engine adapters | Invoke the selected engines and return outputs; exact local/API/binary integration is undecided. |
+| OCR engine toolkits | Handle engine-specific input and connection details and return outputs through a shared boundary; in-process versus external execution is undecided. |
 | Evaluation | Normalize outputs for comparison and calculate deterministic metrics against verified reference text. |
 | Report persistence | Retain per-engine outcome and comparison context for later inspection. |
 
@@ -207,11 +209,11 @@ Acceptance: bounded claims/execution, cancellation, attempt tracking, and gracef
 
 Acceptance: bounded retry scheduling, leases, expiry recovery, stale-owner protection, and failure-window tests. Met 2026-11-24; physical OS process kill/restart remains follow-up hardening.
 
-### M4 — Minimal OCR benchmark (current; design only)
+### M4 — Minimal OCR benchmark (current, integration verification)
 
 Build: use one plain-text image, exact verified reference, two independently executed OCR engines, persisted raw outputs, deterministic CER/WER and latency, and a retrievable comparison report. Preserve one engine's result if the other fails; distinguish inference and evaluation failures.
 
-Acceptance: the single-input end-to-end flow works and its results can be inspected. This is a workflow check, not a broad model-quality claim. First agree on the example image/reference and discuss integration requirements before choosing engines. No OCR implementation or dependency has been added.
+The acceptance gate is an inspectable benchmark run on the selected image with independent results for both engines. The selected paths are local Docling + RapidOCR and the hosted Datalab API. The learner explicitly requested implementation of the discussed flow; code and mocked integration now exist. Verify the live A01 path with a manually checked reference before claiming this gate.
 
 ### M5 — Workflow orchestration and reliability (only as needed)
 
@@ -247,7 +249,7 @@ Milestones are capability gates, not deadlines. Do not advance because time pass
 
 ## 11. Recommended repository layout
 
-The current repository already contains `internal/job`, `internal/worker`, and `internal/storage/postgres`. M4 may introduce OCR-specific packages only when the learner has designed the first thin slice. A possible future boundary is: benchmark use case, selected OCR adapters, deterministic evaluation, report persistence. This is a direction, not a directory checklist; add no package without real code to put there. Keep the job engine independent from OCR types and package dependencies acyclic.
+The repository contains `internal/job`, `internal/worker`, `internal/storage/postgres`, and `internal/ocr`. The OCR package implements intake, selected adapters, deterministic evaluation, and report export; PostgreSQL stores benchmark inputs, terminal outputs, and reports. Keep the job engine independent from OCR types and package dependencies acyclic.
 
 ## 12. Go engineering standards
 
@@ -377,7 +379,7 @@ At the end of a work session, the tutor should update progress.md with: date, mi
 
 ## 16. Architecture decisions to defer or make deliberately
 
-OCR engine choices and integration style: discuss local versus hosted execution, hardware, cost, credentials, versioning, and repeatability before selecting engines or adding dependencies.
+Selected M4 paths: local Docling + RapidOCR and hosted Datalab API. Confirm API mode, credentials/cost limits, versions, and repeatability before live calls or adding dependencies.
 
 Job boundaries for normalization, evaluation, aggregation, and report generation: decide only after tracing the minimal M4 flow. Not every stage needs a queued job.
 
@@ -402,16 +404,16 @@ Queue scaling, separate worker processes, GPU scheduling, APIs/UI, large dataset
 
 ## 18. Current work sequence (not a deadline)
 
-1. Describe one simple printed-text image and confirm exact reference text is available.
-2. Discuss integration requirements for two engines before selecting them.
-3. Agree on the smallest fair comparison and what a completed M4 report must show.
-4. Only after that design discussion, identify one small implementation slice and its tests.
+1. A01 is selected; its candidate reference still needs visual verification.
+2. The selected paths are local Docling + RapidOCR and hosted Datalab Convert.
+3. Review the implemented worker-to-toolkit flow and correct the lifecycle gaps recorded in `docs/progress.md`.
+4. Apply migration 00006 to the intended database and run a live two-provider benchmark once API access is available.
 
 Stop at M4 acceptance. PDFs, datasets, GPU scheduling, hosted-provider breadth, analytics, routing, and frontend work are later options, not hidden prerequisites. If the learner is new to a concept, split the task further. Progress is measured by understanding and verified behavior, not by speed.
 
-## 19. CLI direction (deferred)
+## 19. CLI direction
 
-The existing CLI currently exposes job inspection and a worker demo. A benchmark submission/report command may be useful later, but its interface should follow the agreed M4 use case. Do not add placeholder commands or build a broad CLI before the underlying workflow exists.
+The CLI exposes job inspection, a worker demo, `ocr-intake`, `ocr-benchmark`, `ocr-resume`, and `ocr-report`. These commands serve the agreed one-image workflow; avoid broad CLI features before evidence requires them.
 
 ## 20. First session prompt for a new LLM tutor
 

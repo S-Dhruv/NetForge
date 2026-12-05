@@ -1,0 +1,10 @@
+id,scenario,native_input,image_input,target
+A01,Clean native PDF,A01_clean_native.pdf,A01_clean_native.png,"Native text, exact numbers, metadata, link target"
+A02,Table + exact totals,A02_numerical_table.pdf,A02_numerical_table.png,"Table cell associations, precision, signs"
+A03,Scanned form,A03_scanned_form.pdf,A03_scanned_form.png,Key/value associations and checkboxes
+A04,Multi-column layout,A04_two_columns.pdf,A04_two_columns.png,Reading order
+A05,Mixed 2-page PDF,A05_mixed_native_scan.pdf,A05_page1.png + A05_page2.png,Mixed pages and repeated scan
+A06,Word document,A06_word_document.docx,A06_word_render.png,"DOCX/DOC, table, embedded hyperlink, metadata"
+A07,Plain text,A07_plain_note.txt,None,"Exact text including punctuation, encoding"
+A08,Degraded JPEG,None,A08_degraded_photo.jpg,"Blur, skew, compression, OCR errors"
+A09,Real handwriting,Not bundled,Your own handwritten photo,Real handwriting recognition

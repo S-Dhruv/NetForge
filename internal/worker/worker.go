@@ -3,12 +3,15 @@ package worker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"netforge/internal/job"
+	"os"
 	"sync"
 	"time"
 )
 
 type Handler func(ctx context.Context, j *job.Job) error
+type ResultHandler func(ctx context.Context, j *job.Job) (*job.Output, error)
 
 type Store interface {
 	UpdateState(ctx context.Context, id int64, next job.State) error
@@ -16,7 +19,18 @@ type Store interface {
 	RenewLease(ctx context.Context, jobID, attemptID, attemptNumber int64, lease time.Duration) (bool, error)
 }
 
+type AttemptWorkerRecorder interface {
+	RecordAttemptWorker(ctx context.Context, jobID, attemptID, attemptNumber int64, workerID string) (bool, error)
+}
+
 func RunWorkers(ctx context.Context, n int, jobs <-chan *job.Job, handler Handler, store Store, free chan struct{}, timeout time.Duration) error {
+	return RunWorkersWithResult(ctx, n, jobs, func(ctx context.Context, j *job.Job) (*job.Output, error) {
+		return nil, handler(ctx, j)
+	}, store, free, timeout)
+}
+
+// RunWorkersWithResult saves a successful result with its terminal outcome.
+func RunWorkersWithResult(ctx context.Context, n int, jobs <-chan *job.Job, handler ResultHandler, store Store, free chan struct{}, timeout time.Duration) error {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var updateErrs []error
@@ -40,9 +54,10 @@ func RunWorkers(ctx context.Context, n int, jobs <-chan *job.Job, handler Handle
 	}
 
 	for i := 0; i < n; i++ {
+		workerID := workerIdentity(i + 1)
 		wg.Add(1)
 
-		go func() {
+		go func(workerID string) {
 			defer wg.Done()
 			for current := range jobs {
 				if current == nil {
@@ -59,8 +74,30 @@ func RunWorkers(ctx context.Context, n int, jobs <-chan *job.Job, handler Handle
 					}
 					continue
 				}
+				if ctx.Err() != nil {
+					if !signalFree() {
+						return
+					}
+					continue
+				}
+				if recorder, ok := store.(AttemptWorkerRecorder); ok {
+					owned, err := recorder.RecordAttemptWorker(ctx, current.ID, current.CurrentAttemptID, current.AttemptCount, workerID)
+					if err != nil {
+						addError(fmt.Errorf("record worker pickup for job %d attempt %d: %w", current.ID, current.AttemptCount, err))
+						if !signalFree() {
+							return
+						}
+						continue
+					}
+					if !owned {
+						if !signalFree() {
+							return
+						}
+						continue
+					}
+				}
 
-				err, attemptDuration, stillOwner := runWithLease(ctx, current, handler, store, timeout, leaseTiming{
+				output, err, attemptDuration, stillOwner := runWithLeaseResult(ctx, current, handler, store, timeout, leaseTiming{
 					lease: job.LeaseDuration, renewEvery: job.LeaseRenewInterval,
 					retryDelay: job.LeaseRenewRetryDelay, callTimeout: time.Second,
 				})
@@ -109,6 +146,9 @@ func RunWorkers(ctx context.Context, n int, jobs <-chan *job.Job, handler Handle
 					ErrorCategory: errorName,
 					FailureReason: failureReason,
 				}
+				if next == job.Completed {
+					result.Output = output
+				}
 				if updateErr := store.UpdateAttemptOutcome(context.WithoutCancel(ctx), result); updateErr != nil {
 					addError(updateErr)
 				}
@@ -116,10 +156,18 @@ func RunWorkers(ctx context.Context, n int, jobs <-chan *job.Job, handler Handle
 					return
 				}
 			}
-		}()
+		}(workerID)
 	}
 	wg.Wait()
 	return errors.Join(updateErrs...)
+}
+
+func workerIdentity(number int) string {
+	host, err := os.Hostname()
+	if err != nil || host == "" {
+		host = "unknown-host"
+	}
+	return fmt.Sprintf("%s/pid-%d/worker-%d", host, os.Getpid(), number)
 }
 
 type leaseTiming struct {
@@ -130,25 +178,35 @@ type leaseTiming struct {
 }
 
 func runWithLease(ctx context.Context, current *job.Job, handler Handler, store Store, timeout time.Duration, timing leaseTiming) (error, time.Duration, bool) {
+	_, err, duration, owned := runWithLeaseResult(ctx, current, func(ctx context.Context, j *job.Job) (*job.Output, error) {
+		return nil, handler(ctx, j)
+	}, store, timeout, timing)
+	return err, duration, owned
+}
+
+func runWithLeaseResult(ctx context.Context, current *job.Job, handler ResultHandler, store Store, timeout time.Duration, timing leaseTiming) (*job.Output, error, time.Duration, bool) {
 	startedAt := time.Now()
 	jobCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	type handlerResult struct{ err error }
+	type handlerResult struct {
+		output *job.Output
+		err    error
+	}
 	done := make(chan handlerResult, 1)
-	go func() { done <- handlerResult{err: handler(jobCtx, current)} }()
+	go func() { output, err := handler(jobCtx, current); done <- handlerResult{output, err} }()
 	ticker := time.NewTicker(timing.renewEvery)
 	defer ticker.Stop()
 
-	waitForHandler := func(owned bool) (error, time.Duration, bool) {
+	waitForHandler := func(owned bool) (*job.Output, error, time.Duration, bool) {
 		cancel()
 		result := <-done
-		return result.err, time.Since(startedAt), owned
+		return result.output, result.err, time.Since(startedAt), owned
 	}
 	for {
 		select {
 		case result := <-done:
-			return result.err, time.Since(startedAt), true
+			return result.output, result.err, time.Since(startedAt), true
 		case <-ctx.Done():
 			return waitForHandler(true)
 		case <-ticker.C:

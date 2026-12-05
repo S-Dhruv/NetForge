@@ -1,10 +1,10 @@
 # NetForge — Architecture Direction
 
-Source of truth: `docs/SPECIFICATION.md` (Sections 5–7). This describes the intended OCR benchmark workload; only the durable job engine is implemented today.
+Source of truth: `docs/SPECIFICATION.md` (Sections 5–7). This records the implemented first OCR path and the remaining live verification gap.
 
 ## 1. Product and boundary
 
-NetForge is a distributed OCR benchmarking and document intelligence platform. The existing Go job engine remains the domain-agnostic execution foundation. OCR-specific work belongs in a separate application/domain layer: prepare document, invoke OCR engines, normalize outputs, evaluate against verified references, aggregate results, and persist a report.
+NetForge is a durable, domain-agnostic Go job engine. OCR benchmarking is its first consumer. The engine owns durable execution and terminal result retention; the OCR layer owns provider integration, comparison, and reporting. The first OCR paths are local Docling + RapidOCR and hosted Datalab Convert. One additional bounded integration may be used to demonstrate engine reuse, but the OCR benchmark method and model ranking are outside the engine boundary.
 
 ```mermaid
 flowchart LR
@@ -20,20 +20,20 @@ flowchart LR
     Report --> User
 ```
 
-For M4, use one plain-text image and two independently executed engines. Keep the two model jobs independent so one inference failure does not erase the other's result. Evaluation and report generation must distinguish inference failure from evaluation failure. The exact engine choices and orchestration semantics remain open until integration requirements are discussed.
+The CLI accepts one PNG and its reference, then stores image bytes and two jobs in one transaction. The run scoped claimer lets the existing worker manage attempts, retries, leases, and recovery for those jobs. A successful result is saved in the same transaction as its completed attempt. Terminal outputs are then written to the output folder; a failed write can be retried with `ocr-resume`. Evaluation errors are reported separately from inference failures.
 
 ## 2. Existing foundation
 
 Implemented Go packages include `internal/job`, `internal/worker`, and `internal/storage/postgres`. They provide job/run state, memory and PostgreSQL repositories, claims, bounded workers, retry scheduling, leases, attempt history, and expired-attempt recovery. M3 acceptance was recorded on 2026-11-24; process kill/restart itself was not tested.
 
-No OCR model adapters, document preparation, evaluation, report storage, or OCR workflow packages exist yet. The diagram is a target boundary, not a claim about current code or a request to create every module now.
+`internal/ocr` contains the Docling CLI and Datalab HTTP toolkits, intake, deterministic scoring, run execution, and terminal export. `internal/storage/postgres/ocr_repository.go` stores the input, outputs, and report. Docling runs as a local subprocess; Datalab runs as an HTTP client. Mocked provider integration and local Docling A01 conversion passed; a live Datalab benchmark remains unverified.
 
 ## 3. Core invariants
 
 1. Persist accepted work before acknowledging it.
 2. Preserve at-least-once execution semantics; make repeated inference/report writes safe where practical.
 3. Only the current valid lease owner can commit a job outcome.
-4. Keep the core job engine independent of OCR domain concepts.
+4. Keep the core job engine independent of benchmark and OCR domain concepts; put engine-specific behavior behind small toolkits.
 5. Preserve each engine's raw output and record deterministic evaluation inputs/results.
 6. Do not infer broad model superiority from one image; report the sample scope plainly.
 7. A failed engine must not silently discard another completed engine's output.

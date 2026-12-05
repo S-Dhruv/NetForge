@@ -1,2 +1,8 @@
 netforge_project_context
 .env
+.env.local
+output-*
+/netforge
+/.venv/
+Working.md
+ProgressMeter.md

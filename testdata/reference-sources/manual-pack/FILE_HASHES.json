@@ -1,0 +1,82 @@
+[
+  {
+    "file": "A01_clean_native.pdf",
+    "sha256": "690ec363f59821cf1625307b7c4ec4c1c45a9caea363e8dfb9ec0b540404f2f1",
+    "bytes": 44422
+  },
+  {
+    "file": "A01_clean_native.png",
+    "sha256": "091e35c1f682680e9c21ad193cdbc34b5029ec09f4359868e70f9480d78a1619",
+    "bytes": 100959
+  },
+  {
+    "file": "A02_numerical_table.pdf",
+    "sha256": "5b471fee738aa9ef3330a9c5557af31a07842a6fcc41a06231fab47fff8dfa08",
+    "bytes": 44271
+  },
+  {
+    "file": "A02_numerical_table.png",
+    "sha256": "1982483d255d762ba3b77759c1d079be75d08559461849eabfb3951b02f88149",
+    "bytes": 70672
+  },
+  {
+    "file": "A03_scanned_form.pdf",
+    "sha256": "469e462d0f3ce75094261defceecd0e5de27d0d00923c451c10de09dd71b77f3",
+    "bytes": 81095
+  },
+  {
+    "file": "A03_scanned_form.png",
+    "sha256": "9976404d0d9d9b010fd79e583fce18b693c05943a544d968ec7af81a5522e1ba",
+    "bytes": 70920
+  },
+  {
+    "file": "A04_two_columns.pdf",
+    "sha256": "9d8a119717a2a85a01875d65fac5c5a73f04e9eb2745ced99c926e8b22cae94a",
+    "bytes": 44079
+  },
+  {
+    "file": "A04_two_columns.png",
+    "sha256": "53ee043cdd7e57c8eef6b489e90e0a41516b976bbf638d3c47c7f7fe04b881f8",
+    "bytes": 78073
+  },
+  {
+    "file": "A05_mixed_native_scan.pdf",
+    "sha256": "17ab6ad0e65bef85b723a087ae21b3a624aaf72d7e836524a97c83bd3bf1b89e",
+    "bytes": 123953
+  },
+  {
+    "file": "A05_page1.png",
+    "sha256": "76574f18772cb8c33e79af09d791d407a843c9ae38caccaf91273e9189fdd68c",
+    "bytes": 53414
+  },
+  {
+    "file": "A05_page2.png",
+    "sha256": "9976404d0d9d9b010fd79e583fce18b693c05943a544d968ec7af81a5522e1ba",
+    "bytes": 70920
+  },
+  {
+    "file": "A06_legacy_word.doc",
+    "sha256": "9b6d33b8d077ffc29ac4bf3fc47d2fb5d369eef7c1d68f6a1e4966cca4a075d4",
+    "bytes": 22016
+  },
+  {
+    "file": "A06_word_document.docx",
+    "sha256": "2c7bdfa26da0e2b771e89a11ad9d179d13c0cd6eff8d6db28947ca2922edd423",
+    "bytes": 37375
+  },
+  {
+    "file": "A06_word_render.png",
+    "sha256": "14d97bd6693bd485c4847f3d49b3863ad05ba57fe1d6a2a92b48a85b573637ef",
+    "bytes": 129691
+  },
+  {
+    "file": "A07_plain_note.txt",
+    "sha256": "65bf7c04238c04ad3dbf4a1021f3174f274586fe3dfd7816789d768c74cf0f46",
+    "bytes": 424
+  },
+  {
+    "file": "A08_degraded_photo.jpg",
+    "sha256": "4001aa6e0ae75c727358421c8ffd4118676761d3e4c3a9dcba34e805710a8d11",
+    "bytes": 55361
+  }
+]

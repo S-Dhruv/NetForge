@@ -210,6 +210,9 @@ func (r *Repository) UpdateAttemptOutcome(ctx context.Context, result job.Attemp
 	if !job.CanTransition(job.Running, result.State) {
 		return fmt.Errorf("invalid attempt outcome state %q", result.State)
 	}
+	if result.Output != nil && result.State != job.Completed {
+		return fmt.Errorf("job output requires a completed outcome")
+	}
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin attempt outcome transaction: %w", err)
@@ -284,10 +287,43 @@ func (r *Repository) UpdateAttemptOutcome(ctx context.Context, result job.Attemp
 	if changed != 1 {
 		return fmt.Errorf("attempt %d is no longer in progress", result.AttemptID)
 	}
+	if result.Output != nil {
+		const saveOutput = `
+			INSERT INTO job_outputs (job_id, attempt_id, format, raw, text_output)
+			VALUES ($1, $2, $3, $4, $5)
+			ON CONFLICT (job_id) DO NOTHING
+		`
+		outputRes, err := tx.ExecContext(ctx, saveOutput, result.JobID, result.AttemptID,
+			result.Output.Format, result.Output.Raw, result.Output.Text)
+		if err != nil {
+			return fmt.Errorf("save job output: %w", err)
+		}
+		changed, err := outputRes.RowsAffected()
+		if err != nil || changed != 1 {
+			return fmt.Errorf("job %d already has an output", result.JobID)
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit attempt outcome: %w", err)
 	}
 	return nil
+}
+
+// FindOutput returns only a result whose job has reached COMPLETED.
+func (r *Repository) FindOutput(ctx context.Context, jobID int64) (*job.Output, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	const q = `
+		SELECT o.format, o.raw, o.text_output
+		FROM job_outputs o JOIN jobs j ON j.id = o.job_id
+		WHERE o.job_id = $1 AND j.current_state = $2
+	`
+	var output job.Output
+	if err := r.db.QueryRowContext(ctx, q, jobID, job.Completed).Scan(&output.Format, &output.Raw, &output.Text); err != nil {
+		return nil, fmt.Errorf("find completed output for job %d: %w", jobID, err)
+	}
+	return &output, nil
 }
 
 // FindAttemptsByJobID returns a job's attempt history in claim order.
@@ -296,7 +332,7 @@ func (r *Repository) FindAttemptsByJobID(ctx context.Context, jobID int64) ([]*j
 		return nil, err
 	}
 	const q = `
-		SELECT id, job_id, attempt_number, started_at, last_heartbeat_at, lease_expires_at, ended_at, recovered_at, outcome,
+		SELECT id, job_id, attempt_number, worker_id, started_at, last_heartbeat_at, lease_expires_at, ended_at, recovered_at, outcome,
 		       duration, error_category, failure_reason
 		FROM job_attempts
 		WHERE job_id = $1
@@ -324,6 +360,7 @@ func (r *Repository) FindAttemptsByJobID(ctx context.Context, jobID int64) ([]*j
 			&current.ID,
 			&current.JobID,
 			&current.AttemptNumber,
+			&current.WorkerID,
 			&current.StartedAt,
 			&lastHeartbeat,
 			&leaseExpires,
@@ -360,24 +397,56 @@ func (r *Repository) FindAttemptsByJobID(ctx context.Context, jobID int64) ([]*j
 	return attempts, nil
 }
 
+// RecordAttemptWorker records which process worker picked up a claimed attempt.
+func (r *Repository) RecordAttemptWorker(ctx context.Context, jobID, attemptID, attemptNumber int64, workerID string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	const q = `
+		UPDATE job_attempts a
+		SET worker_id = $4
+		FROM jobs j
+		WHERE a.id = $2 AND a.job_id = $1 AND a.attempt_number = $3
+		  AND a.outcome = $5 AND a.lease_expires_at > clock_timestamp()
+		  AND j.id = a.job_id AND j.current_state = $6 AND j.attempt_count = a.attempt_number
+	`
+	res, err := r.db.ExecContext(ctx, q, jobID, attemptID, attemptNumber, workerID, job.AttemptInProgress, job.Running)
+	if err != nil {
+		return false, fmt.Errorf("record worker for attempt %d: %w", attemptID, err)
+	}
+	changed, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("check recorded attempt worker: %w", err)
+	}
+	return changed == 1, nil
+}
+
 // NextRetryAt returns the earliest retry time or active lease expiry.
 func (r *Repository) NextRetryAt(ctx context.Context) (*time.Time, error) {
+	return r.nextRetryAt(ctx, 0)
+}
+
+func (r *Repository) NextRetryAtForRun(ctx context.Context, runID int64) (*time.Time, error) {
+	return r.nextRetryAt(ctx, runID)
+}
+
+func (r *Repository) nextRetryAt(ctx context.Context, runID int64) (*time.Time, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	const q = `
 		SELECT MIN(wake_at)
 		FROM (
-			SELECT retry_at AS wake_at FROM jobs WHERE current_state = $1 AND retry_at IS NOT NULL
+			SELECT retry_at AS wake_at FROM jobs WHERE current_state = $1 AND retry_at IS NOT NULL AND ($4::bigint = 0 OR run_id = $4)
 			UNION ALL
 			SELECT a.lease_expires_at AS wake_at
 			FROM job_attempts a
 			JOIN jobs j ON j.id = a.job_id
-			WHERE a.outcome = $2 AND j.current_state = $3 AND j.attempt_count = a.attempt_number
+			WHERE a.outcome = $2 AND j.current_state = $3 AND j.attempt_count = a.attempt_number AND ($4::bigint = 0 OR j.run_id = $4)
 		) pending
 	`
 	var retryAt sql.NullTime
-	if err := r.db.QueryRowContext(ctx, q, job.Stalled, job.AttemptInProgress, job.Running).Scan(&retryAt); err != nil {
+	if err := r.db.QueryRowContext(ctx, q, job.Stalled, job.AttemptInProgress, job.Running, runID).Scan(&retryAt); err != nil {
 		return nil, fmt.Errorf("find next claim event: %w", err)
 	}
 	if !retryAt.Valid {
@@ -417,6 +486,14 @@ func (r *Repository) RenewLease(ctx context.Context, jobID, attemptID, attemptNu
 
 // RecoverExpiredAttempts atomically closes expired attempts and updates their jobs.
 func (r *Repository) RecoverExpiredAttempts(ctx context.Context) (int, error) {
+	return r.recoverExpiredAttempts(ctx, 0)
+}
+
+func (r *Repository) RecoverExpiredAttemptsForRun(ctx context.Context, runID int64) (int, error) {
+	return r.recoverExpiredAttempts(ctx, runID)
+}
+
+func (r *Repository) recoverExpiredAttempts(ctx context.Context, runID int64) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
@@ -437,10 +514,11 @@ func (r *Repository) RecoverExpiredAttempts(ctx context.Context) (int, error) {
 		JOIN jobs j ON j.id = a.job_id
 		WHERE a.outcome = $1 AND a.lease_expires_at <= $2
 		  AND j.current_state = $3 AND j.attempt_count = a.attempt_number
+		  AND ($4::bigint = 0 OR j.run_id = $4)
 		ORDER BY a.lease_expires_at, a.id
 		FOR UPDATE OF a SKIP LOCKED
 	`
-	rows, err := tx.QueryContext(ctx, selectExpired, job.AttemptInProgress, now, job.Running)
+	rows, err := tx.QueryContext(ctx, selectExpired, job.AttemptInProgress, now, job.Running, runID)
 	if err != nil {
 		return 0, fmt.Errorf("select expired attempts: %w", err)
 	}
@@ -614,6 +692,14 @@ func (r *Repository) UpdateRunStatus(ctx context.Context, id int64, next job.Sta
 
 // ClaimJobs atomically marks up to numberOfJobs eligible rows as RUNNING and returns them.
 func (r *Repository) ClaimJobs(ctx context.Context, numberOfJobs int) ([]*job.Job, error) {
+	return r.claimJobs(ctx, numberOfJobs, 0)
+}
+
+func (r *Repository) ClaimJobsForRun(ctx context.Context, numberOfJobs int, runID int64) ([]*job.Job, error) {
+	return r.claimJobs(ctx, numberOfJobs, runID)
+}
+
+func (r *Repository) claimJobs(ctx context.Context, numberOfJobs int, runID int64) ([]*job.Job, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -637,7 +723,8 @@ func (r *Repository) ClaimJobs(ctx context.Context, numberOfJobs int) ([]*job.Jo
 		WHERE id IN (
 			SELECT id
 			FROM jobs
-			WHERE current_state = $4 OR (current_state = $5 AND (retry_at IS NULL OR retry_at <= $3))
+			WHERE (current_state = $4 OR (current_state = $5 AND (retry_at IS NULL OR retry_at <= $3)))
+			  AND ($6::bigint = 0 OR run_id = $6)
 			ORDER BY id
 			FOR UPDATE SKIP LOCKED
 			LIMIT $1
@@ -650,6 +737,7 @@ func (r *Repository) ClaimJobs(ctx context.Context, numberOfJobs int) ([]*job.Jo
 		now,
 		job.Waiting,
 		job.Stalled,
+		runID,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("claim jobs: %w", err)

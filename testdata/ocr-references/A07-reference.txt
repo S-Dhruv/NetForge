@@ -1,0 +1,15 @@
+PROJECT NOTE / TXT-014
+
+Encoding: UTF-8
+Reviewer: Ana Reed
+Contact: note+ocr@example.org
+Ticket: TX-000093
+Status: In progress
+Amount: -$0.07
+Date: 2026-11-20
+
+The first paragraph contains ordinary prose.
+The second paragraph retains punctuation: (A-12), 4.250%, and 00017.
+Visible URL: https://example.org/notes/TXT-014?view=full
+
+This is a plain-text file. It contains no hidden hyperlink targets or document page layout.

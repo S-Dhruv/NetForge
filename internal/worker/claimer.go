@@ -18,6 +18,12 @@ type ClaimStore interface {
 // ClaimStore is the repository surface the pool needs. RunWorkers still sees only Store.
 
 func PoolFunction(ctx context.Context, n int, handler Handler, repo ClaimStore, timeout time.Duration) error {
+	return PoolWithResult(ctx, n, func(ctx context.Context, j *job.Job) (*job.Output, error) {
+		return nil, handler(ctx, j)
+	}, repo, timeout)
+}
+
+func PoolWithResult(ctx context.Context, n int, handler ResultHandler, repo ClaimStore, timeout time.Duration) error {
 	if n <= 0 {
 		return errors.New("worker count must be positive")
 	}
@@ -26,7 +32,7 @@ func PoolFunction(ctx context.Context, n int, handler Handler, repo ClaimStore, 
 	free := make(chan struct{}, n)
 	errCh := make(chan error, 1)
 	go func() {
-		errCh <- RunWorkers(ctx, n, jobs, handler, repo, free, timeout)
+		errCh <- RunWorkersWithResult(ctx, n, jobs, handler, repo, free, timeout)
 	}()
 
 	slots := n

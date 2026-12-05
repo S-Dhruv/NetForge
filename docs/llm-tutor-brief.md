@@ -4,11 +4,11 @@
 
 ## Product direction
 
-NetForge is pivoting to a distributed OCR benchmarking and document intelligence platform. The existing Go durable job engine is the foundation and stays domain-agnostic. The current repository has no OCR adapters or benchmark pipeline yet.
+NetForge is a configurable benchmark runner built on a durable, domain-agnostic Go job engine. OCR is the first workload. Each engine has a separate toolkit behind a shared input/output boundary. The first worker-driven OCR benchmark path is implemented with PostgreSQL result retention and terminal output delivery.
 
 **M3:** Accepted 2026-11-24. Full Go and race suites and PostgreSQL integration passed against disposable `netforge_m3_test`; crash-window tests simulated lease expiry/recovery but did not kill/restart an OS process.
 
-**M4:** Design only. One plain-text image, verified reference text, two independent OCR inference jobs, persisted raw outputs, deterministic CER/WER and latency, retrievable report, isolated partial failure. Exact engines/integration are undecided. First discuss requirements; do not research/select models or implement prematurely.
+**M4:** One PNG and a user verified reference produce two independent jobs, saved raw outputs, and a retrievable report with CER/WER and latency. The local Docling + RapidOCR A01 conversion passed; fake-engine and mocked Datalab tests passed. The Datalab key is absent, so a live two-provider benchmark has not run. The user's suggested Markdown is not yet a verified reference file.
 
 User requested that project work not stretch beyond need because it is becoming draining. Keep the active slice small and avoid advancing future milestone scope early.
 
@@ -24,13 +24,14 @@ User requested that project work not stretch beyond need because it is becoming 
 
 ## Next small task
 
-Ask the learner to describe one simple printed-text image for M4 and confirm whether exact reference text is available. Do not introduce model selection or implementation in that step.
+Finish serial database verification after the final code edit, then verify the A01 reference and run the real two-provider benchmark once Datalab access is available. Apply migration 00006 before using the intended database.
 
 ## Current code map
 
 - `internal/job/`: job/run state, repository contracts, retry and attempt behavior.
 - `internal/worker/`: bounded execution, claimer, lease renewal and cancellation.
 - `internal/storage/postgres/`: durable repository and PostgreSQL integration coverage.
-- `migrations/`: persisted job, retry, attempt, and lease schema.
+- `internal/ocr/`: intake, toolkits, scoring, run execution, and export.
+- `migrations/`: persisted job, retry, attempt, lease, and OCR result schema through 00006.
 
-Potential OCR boundaries are described in `docs/architecture.md`; they are direction, not existing packages or a checklist to implement wholesale.
+The implemented boundary and remaining live verification gap are described in `docs/architecture.md`.

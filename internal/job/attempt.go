@@ -20,6 +20,7 @@ type Attempt struct {
 	ID              int64
 	JobID           int64
 	AttemptNumber   int64
+	WorkerID        string
 	StartedAt       time.Time
 	LastHeartbeatAt time.Time
 	LeaseExpiresAt  time.Time
@@ -46,4 +47,13 @@ type AttemptResult struct {
 	RetryAt       *time.Time
 	ErrorCategory ErrorCategory
 	FailureReason string
+	Output        *Output
+}
+
+// Output is an opaque job result plus its text representation for evaluation.
+// It is only persisted for a successful terminal attempt.
+type Output struct {
+	Format string
+	Raw    []byte
+	Text   string
 }

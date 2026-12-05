@@ -1,0 +1,49 @@
+{
+  "A01_clean_native": {
+    "pages": 1,
+    "text_chars": [
+      669
+    ],
+    "links": [
+      1
+    ]
+  },
+  "A02_numerical_table": {
+    "pages": 1,
+    "text_chars": [
+      404
+    ],
+    "links": [
+      0
+    ]
+  },
+  "A03_scanned_form": {
+    "pages": 1,
+    "text_chars": [
+      0
+    ],
+    "links": [
+      0
+    ]
+  },
+  "A04_two_columns": {
+    "pages": 1,
+    "text_chars": [
+      502
+    ],
+    "links": [
+      0
+    ]
+  },
+  "A05_mixed_native_scan": {
+    "pages": 2,
+    "text_chars": [
+      313,
+      0
+    ],
+    "links": [
+      0,
+      0
+    ]
+  }
+}

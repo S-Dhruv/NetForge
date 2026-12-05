@@ -254,6 +254,31 @@ func TestMemoryRepository_RenewsAndRecoversAttemptLease(t *testing.T) {
 	}
 }
 
+func TestMemoryRepository_RecordsWorkerPickupOnLiveAttempt(t *testing.T) {
+	t.Log("create, claim, and record the worker that picked up a queue entry")
+	repo := NewMemoryRepository()
+	ctx := context.Background()
+	created, err := repo.CreateJob(ctx, 721, "test", "worker-pickup", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := repo.ClaimJobs(ctx, 1)
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("claim job = %d rows, err=%v", len(claimed), err)
+	}
+	owned, err := repo.RecordAttemptWorker(ctx, created.ID, claimed[0].CurrentAttemptID, claimed[0].AttemptCount, "host/pid-1/worker-2")
+	if err != nil || !owned {
+		t.Fatalf("RecordAttemptWorker = owned %t, err=%v; want true", owned, err)
+	}
+	history, err := repo.FindAttemptsByJobID(ctx, created.ID)
+	if err != nil || len(history) != 1 || history[0].WorkerID != "host/pid-1/worker-2" {
+		t.Fatalf("attempt worker history = %#v, err=%v", history, err)
+	}
+	if owned, err := repo.RecordAttemptWorker(ctx, created.ID, claimed[0].CurrentAttemptID+1, claimed[0].AttemptCount, "stale-worker"); err != nil || owned {
+		t.Fatalf("stale pickup recorded owned=%t, err=%v; want false", owned, err)
+	}
+}
+
 func TestMemoryRepository_UpdateAttemptOutcomePersistsEveryField(t *testing.T) {
 	t.Log("step 1: create and claim one job")
 	ctx := context.Background()

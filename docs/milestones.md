@@ -2,6 +2,8 @@
 
 Source of truth: `docs/SPECIFICATION.md` (Section 10). Milestones are capability gates, not deadlines. Advance only when the acceptance gate is backed by observable evidence.
 
+**Closeout scope, clarified 2026-11-28:** Finish the durable job engine; use OCR benchmarking to demonstrate it. OCR benchmark quality and model selection are not engine acceptance gates. One small additional integration is optional evidence of reuse. Document observed reliability and limitations, then publish engineering blogs. M5–M9 below are historical optional ideas, not prerequisites for declaring this project finished.
+
 ### M0 — Repository and Learning Contract
 - [x] Repository, Go module, learning contract, and baseline tests.
 - **Acceptance Gate: Met.**
@@ -18,14 +20,19 @@ Source of truth: `docs/SPECIFICATION.md` (Section 10). Milestones are capability
 - [x] Bounded backoff, leases/renewal, attempt history, expired-attempt recovery, stale-owner rejection, crash-window simulations.
 - **Acceptance Gate: Met (2026-11-24).** Full Go and race suites and PostgreSQL integration passed against disposable `netforge_m3_test`. Simulated expiry windows passed; physical process kill/restart remains optional hardening.
 
-### M4 — Minimal OCR Benchmark (current; design only)
-**Goal:** One plain-text image, two OCR engines, manually verified reference text, independent inference jobs, persisted outputs, deterministic CER/WER and latency measurements, and a retrievable comparison report.
-- [ ] Agree on one representative image and its exact reference text.
-- [ ] Discuss integration requirements before selecting the two engines; no engine has been selected.
-- [ ] Submit one benchmark request through the existing job engine and run both engines independently.
-- [ ] Persist each raw output and enough evaluation context to reproduce the comparison.
-- [ ] Calculate and persist character error rate (CER), word error rate (WER), and inference latency.
-- [ ] Retrieve the comparison report; show one engine's failure without discarding the other result and distinguish inference failure from evaluation failure.
+### M4 — Minimal OCR Benchmark (current, implementation verified with fake engines)
+**Goal:** One plain-text image, two OCR engines with separate toolkits behind a shared input/output boundary, manually verified reference text, independent inference jobs, persisted outputs, deterministic CER/WER and latency measurements, and a retrievable comparison report.
+- [x] Select one representative image (`A01_clean_native.png`) and supply candidate visible text. Manual reference verification remains open.
+- [x] Select the two comparison paths: local Docling and hosted Datalab API.
+- [x] Pin the local path to the user's existing Docling + RapidOCR baseline.
+- [x] Scan a folder once and validate a named PNG before job creation. A01 and rejection cases were checked through the CLI.
+- [x] Agree on terminal output delivery and PostgreSQL retention.
+- [x] Implement separate Docling + RapidOCR and Datalab Convert toolkits; Datalab mode is configurable and recorded. Local A01 conversion and mocked Datalab requests passed.
+- [x] Connect both jobs to the existing worker, persist successful raw outputs atomically with terminal outcomes, and export only terminal results.
+- [x] Persist accepted PNG bytes, input/reference hashes and text, selected Datalab mode, per-engine output/failure, and a retrievable report.
+- [x] Calculate deterministic CER/WER and last-attempt latency; mocked partial-failure integration passed.
+- [ ] Run the full benchmark on A01 with a manually verified reference and live Datalab API access. Confirm provider response shape and result quality.
+- [ ] Verify restart recovery with an actual process interruption and output-folder delivery retry, if required for the M4 acceptance gate.
 - **Acceptance Gate:** The one-image benchmark completes end to end, report retrieval works, and the two results remain independently inspectable even if one inference fails. No broad accuracy claim from this single image.
 
 ### M5 — Workflow Orchestration and Reliability (only as M4 requires)

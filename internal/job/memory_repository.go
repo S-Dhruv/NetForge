@@ -11,6 +11,7 @@ import (
 type MemoryRepository struct {
 	jobs        map[int64]*Job
 	attempts    map[int64]*Attempt
+	outputs     map[int64]*Output
 	nextAttempt int64
 	mu          sync.RWMutex
 }
@@ -19,6 +20,7 @@ func NewMemoryRepository() *MemoryRepository {
 	return &MemoryRepository{
 		jobs:     make(map[int64]*Job),
 		attempts: make(map[int64]*Attempt),
+		outputs:  make(map[int64]*Output),
 	}
 }
 
@@ -98,6 +100,22 @@ func (r *MemoryRepository) UpdateState(ctx context.Context, id int64, next State
 	return nil
 }
 
+// RecordAttemptWorker stores the process worker identity while its claim is live.
+func (r *MemoryRepository) RecordAttemptWorker(ctx context.Context, jobID, attemptID, attemptNumber int64, workerID string) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	currentJob := r.jobs[jobID]
+	currentAttempt := r.attempts[attemptID]
+	if currentJob == nil || currentAttempt == nil || currentJob.CurrentState != Running || currentJob.AttemptCount != attemptNumber || currentJob.CurrentAttemptID != attemptID || currentAttempt.JobID != jobID || currentAttempt.AttemptNumber != attemptNumber || currentAttempt.Outcome != AttemptInProgress || !currentAttempt.LeaseExpiresAt.After(time.Now().UTC()) {
+		return false, nil
+	}
+	currentAttempt.WorkerID = workerID
+	return true, nil
+}
+
 // UpdateAttemptOutcome stores the state and elapsed time for a completed handler attempt.
 func (r *MemoryRepository) UpdateAttemptOutcome(ctx context.Context, result AttemptResult) error {
 	r.mu.Lock()
@@ -105,6 +123,12 @@ func (r *MemoryRepository) UpdateAttemptOutcome(ctx context.Context, result Atte
 
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if result.Output != nil && result.State != Completed {
+		return errors.New("job output requires a completed outcome")
+	}
+	if result.Output != nil && r.outputs[result.JobID] != nil {
+		return errors.New("job already has an output")
 	}
 	currentJob := r.jobs[result.JobID]
 	if currentJob == nil {
@@ -132,7 +156,26 @@ func (r *MemoryRepository) UpdateAttemptOutcome(ctx context.Context, result Atte
 	currentAttempt.DurationKnown = true
 	currentAttempt.ErrorCategory = result.ErrorCategory
 	currentAttempt.FailureReason = result.FailureReason
+	if result.Output != nil {
+		copyOutput := *result.Output
+		copyOutput.Raw = append([]byte(nil), result.Output.Raw...)
+		r.outputs[result.JobID] = &copyOutput
+	}
 	return nil
+}
+
+func (r *MemoryRepository) FindOutput(ctx context.Context, jobID int64) (*Output, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.jobs[jobID] == nil || r.jobs[jobID].CurrentState != Completed || r.outputs[jobID] == nil {
+		return nil, errors.New("completed output not found")
+	}
+	copyOutput := *r.outputs[jobID]
+	copyOutput.Raw = append([]byte(nil), copyOutput.Raw...)
+	return &copyOutput, nil
 }
 
 // RenewLease extends the lease only while this attempt still owns a live claim.

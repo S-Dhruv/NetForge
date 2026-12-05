@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   postgres:
     image: postgres:16-alpine
@@ -7,10 +5,10 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: netforge
-      POSTGRES_PASSWORD: netforge_secret
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-netforge_secret}
       POSTGRES_DB: netforge
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - netforge_pgdata:/var/lib/postgresql/data
 volumes:
